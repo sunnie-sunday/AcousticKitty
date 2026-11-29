@@ -149,6 +149,27 @@ public static class GameDataResolver
 		return text.ToString();
 	}
 
+	private static HashSet<uint>? dutyTerritoryIdsCache;
+	private static readonly object DutyTerritoryIdsGate = new();
+
+	public static bool IsDutyTerritory(IDataManager dataManager, uint territoryId)
+	{
+		lock (DutyTerritoryIdsGate)
+		{
+			dutyTerritoryIdsCache ??= dataManager
+				.GetExcelSheet<ContentFinderCondition>(ClientLanguage.English)
+				.Where(duty => duty.RowId != 0 && duty.TerritoryType.RowId != 0)
+				.Select(duty => duty.TerritoryType.RowId)
+				.ToHashSet();
+
+			return dutyTerritoryIdsCache.Contains(territoryId);
+		}
+	}
+
+	public static bool IsFreeCompanyTagShown(IDataManager dataManager, PlayerLocalData sighting) =>
+		sighting.CurrentWorldId == sighting.HomeWorldId &&
+		!GameDataResolver.IsDutyTerritory(dataManager, sighting.TerritoryId);
+
 	private const uint PrivateHousingIntendedUse = 14;
 
 	public static string ResolveTerritoryName(IDataManager dataManager, uint territoryId)

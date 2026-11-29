@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System.Linq;
 using AcousticKitty.Character;
 using AcousticKitty.Lodestone;
+using Dalamud.Plugin.Services;
 
 namespace AcousticKitty.Common;
 
@@ -15,9 +16,12 @@ public sealed class FreeCompanyIdIndex
 {
 	private readonly object gate = new();
 	private readonly Dictionary<(string Tag, uint HomeWorldId), Dictionary<ulong, string>> index = new();
+	private readonly IDataManager dataManager;
 
-	public FreeCompanyIdIndex(CharacterDirectory characterDirectory, LodestoneCache lodestoneCache)
+	public FreeCompanyIdIndex(
+		CharacterDirectory characterDirectory, LodestoneCache lodestoneCache, IDataManager dataManager)
 	{
+		this.dataManager = dataManager;
 		var tagged = characterDirectory.GetAllWithFreeCompanyTag();
 		var keys = tagged
 			.Select(known => CharacterKey.Build(known.Data.Name, known.Data.HomeWorldId))
@@ -33,25 +37,24 @@ public sealed class FreeCompanyIdIndex
 
 			if (resolvedByKey.TryGetValue(cacheKey, out var resolved))
 			{
-				this.Record(
-					known.Data.FreeCompanyTag, known.Data.HomeWorldId,
-					resolved.FreeCompanyId, resolved.FreeCompanyName);
+				this.Record(known.Data, resolved.FreeCompanyId, resolved.FreeCompanyName);
 			}
 
 			if (profilesByKey.TryGetValue(cacheKey, out var cached))
 			{
 				this.Record(
-					known.Data.FreeCompanyTag, known.Data.HomeWorldId,
-					cached.Profile.Value.FreeCompanyId, cached.Profile.Value.FreeCompanyName);
+					known.Data, cached.Profile.Value.FreeCompanyId, cached.Profile.Value.FreeCompanyName);
 			}
 		}
 	}
 
-	public bool Record(
-		string? freeCompanyTag, uint homeWorldId, ulong? freeCompanyId, string? freeCompanyName)
+	public bool Record(PlayerLocalData sighting, ulong? freeCompanyId, string? freeCompanyName)
 	{
+		var freeCompanyTag = sighting.FreeCompanyTag;
+		var homeWorldId = sighting.HomeWorldId;
 		if (string.IsNullOrEmpty(freeCompanyTag) || freeCompanyId is not { } id ||
-			freeCompanyName == null || FreeCompanyIds.HomeWorldId(id) != homeWorldId)
+			freeCompanyName == null || FreeCompanyIds.HomeWorldId(id) != homeWorldId ||
+			!GameDataResolver.IsFreeCompanyTagShown(this.dataManager, sighting))
 		{
 			return false;
 		}

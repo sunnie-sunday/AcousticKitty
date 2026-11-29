@@ -179,7 +179,8 @@ public sealed partial class NearbyCharactersService
 		{
 			this.RecordRenameIfChanged(item.Data);
 			var nameWorldKey = CharacterKey.Build(item.Data.Name, item.Data.HomeWorldId);
-			return (item.Data.ContentId, nameWorldKey, item.Data, item.TimeSeenUtc);
+			return (item.Data.ContentId, nameWorldKey, item.Data, item.TimeSeenUtc,
+				GameDataResolver.IsFreeCompanyTagShown(this.dataManager, item.Data));
 		}).ToArray();
 
 		this.characterDirectory.UpsertSnapshots(rows);

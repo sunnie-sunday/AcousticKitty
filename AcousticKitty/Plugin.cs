@@ -74,7 +74,8 @@ public sealed class Plugin : IDalamudPlugin
 		UpdateMigrations.Run(
 			this.Configuration, PluginInterface.ConfigDirectory.FullName, this.characterDirectory, Log);
 
-		this.freeCompanyIdIndex = new FreeCompanyIdIndex(this.characterDirectory, this.lodestoneCache);
+		this.freeCompanyIdIndex =
+			new FreeCompanyIdIndex(this.characterDirectory, this.lodestoneCache, DataManager);
 		this.avatarWorldHistoryService = new AvatarWorldHistoryService(
 			this.LodestoneClient, this.characterDirectory, DataManager, Log);
 		this.ProfileRefresh = new ProfileRefresh(

@@ -135,6 +135,11 @@ public sealed partial class CharacterDirectory : IDisposable
 				return;
 			}
 
+			if (row.HomeWorldId != newHomeWorldId)
+			{
+				row.FreeCompanyTag = null;
+			}
+
 			row.Name = newName;
 			row.HomeWorldId = newHomeWorldId;
 			row.NameWorldKey = CharacterKey.Build(newName, newHomeWorldId);
@@ -142,7 +147,8 @@ public sealed partial class CharacterDirectory : IDisposable
 		});
 
 	public void UpsertSnapshots(
-		IReadOnlyList<(ulong ContentId, string NameWorldKey, PlayerLocalData Data, DateTime LastSeenUtc)> snapshots)
+		IReadOnlyList<(ulong ContentId, string NameWorldKey, PlayerLocalData Data, DateTime LastSeenUtc,
+			bool FreeCompanyTagShown)> snapshots)
 	{
 		if (snapshots.Count == 0)
 		{
@@ -154,7 +160,8 @@ public sealed partial class CharacterDirectory : IDisposable
 			foreach (var snapshot in snapshots)
 			{
 				this.UpsertSnapshotRow(
-					snapshot.ContentId, snapshot.NameWorldKey, snapshot.Data, snapshot.LastSeenUtc);
+					snapshot.ContentId, snapshot.NameWorldKey, snapshot.Data, snapshot.LastSeenUtc,
+					snapshot.FreeCompanyTagShown);
 			}
 		}));
 	}
@@ -410,11 +417,14 @@ public sealed partial class CharacterDirectory : IDisposable
 	}
 
 	private void UpsertSnapshotRow(
-		ulong contentId, string nameWorldKey, PlayerLocalData data, DateTime lastSeenUtc)
+		ulong contentId, string nameWorldKey, PlayerLocalData data, DateTime lastSeenUtc,
+		bool freeCompanyTagShown)
 	{
 		var existing = this.connection.Find<KnownCharacterRow>((long)contentId);
 		var isBackFromTransfer = existing is { LookupState: (int)NearbyLookupState.Transferred } &&
 			existing.NameWorldKey != nameWorldKey;
+		var keepsStoredTag = existing != null && existing.HomeWorldId == data.HomeWorldId &&
+			data.FreeCompanyTag == null && !freeCompanyTagShown;
 		var row = existing ?? new KnownCharacterRow
 		{
 			ContentId = (long)contentId,
@@ -427,7 +437,11 @@ public sealed partial class CharacterDirectory : IDisposable
 		row.CurrentWorldId = data.CurrentWorldId;
 		row.JobId = data.JobId;
 		row.Level = data.Level;
-		row.FreeCompanyTag = data.FreeCompanyTag;
+		if (!keepsStoredTag)
+		{
+			row.FreeCompanyTag = data.FreeCompanyTag;
+		}
+
 		row.TitleId = data.TitleId;
 		row.TerritoryId = data.TerritoryId;
 		row.Customize = data.Customize;

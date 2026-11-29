@@ -220,7 +220,8 @@ public sealed partial class NearbyCharactersService : IDisposable
 		{
 			this.RecordRenameIfChanged(data);
 			var nameWorldKey = CharacterKey.Build(data.Name, data.HomeWorldId);
-			return (data.ContentId, nameWorldKey, data, scanUtc);
+			return (data.ContentId, nameWorldKey, data, scanUtc,
+				GameDataResolver.IsFreeCompanyTagShown(this.dataManager, data));
 		}).ToArray();
 		this.characterDirectory.UpsertSnapshots(rows);
 
@@ -726,8 +727,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 	private void RecordFreeCompanyTag(
 		KnownCharacter known, ulong? freeCompanyId, string? freeCompanyName)
 	{
-		if (this.freeCompanyIdIndex.Record(
-			known.Data.FreeCompanyTag, known.Data.HomeWorldId, freeCompanyId, freeCompanyName))
+		if (this.freeCompanyIdIndex.Record(known.Data, freeCompanyId, freeCompanyName))
 		{
 			this.groupSearch.ForceResolveForHiddenWithTag(known, freeCompanyId, freeCompanyName);
 		}

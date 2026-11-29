@@ -446,8 +446,7 @@ public sealed class GroupSearchService(
 			if (viewModel.KnownCharacter is { } matchedCharacter)
 			{
 				if (freeCompanyIdIndex.Record(
-						matchedCharacter.Data.FreeCompanyTag, matchedCharacter.Data.HomeWorldId,
-						entry.FreeCompanyId, entry.FreeCompanyName) &&
+						matchedCharacter.Data, entry.FreeCompanyId, entry.FreeCompanyName) &&
 					kind != SocialGroupKind.FreeCompany)
 				{
 					this.ForceResolveForHiddenWithTag(
