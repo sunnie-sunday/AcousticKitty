@@ -250,6 +250,20 @@ public sealed partial class CharacterDirectory : IDisposable
 			this.connection.Update(row);
 		});
 
+	public void QueueRefetch(ulong contentId) =>
+		this.Write(() =>
+		{
+			var row = this.connection.Find<KnownCharacterRow>((long)contentId);
+			if (row is not { LookupState: (int)NearbyLookupState.Found, LodestoneId: not null })
+			{
+				return;
+			}
+
+			row.LookupState = (int)NearbyLookupState.Pending;
+			row.PriorityAtUtc = null;
+			this.connection.Update(row);
+		});
+
 	public IReadOnlyList<KnownCharacter> GetPending(int limit) =>
 		this.Read<IReadOnlyList<KnownCharacter>>(
 			() =>

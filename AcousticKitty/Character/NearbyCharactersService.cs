@@ -219,6 +219,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 		var rows = snapshots.Select(data =>
 		{
 			this.RecordRenameIfChanged(data);
+			this.RefetchIfFreeCompanyTagChanged(data);
 			var nameWorldKey = CharacterKey.Build(data.Name, data.HomeWorldId);
 			return (data.ContentId, nameWorldKey, data, scanUtc,
 				GameDataResolver.IsFreeCompanyTagShown(this.dataManager, data));
@@ -303,6 +304,23 @@ public sealed partial class NearbyCharactersService : IDisposable
 			territoryId,
 			character.CurrentWorld.RowId,
 			CustomizeEncoding.Encode(character.Customize.ToArray()));
+	}
+
+	private void RefetchIfFreeCompanyTagChanged(PlayerLocalData data)
+	{
+		if (this.characterDirectory.TryGetByContentId(data.ContentId) is not {
+			LookupState: NearbyLookupState.Found,
+			LodestoneId: not null,
+		} known ||
+			known.Data.HomeWorldId != data.HomeWorldId ||
+			known.Data.FreeCompanyTag == data.FreeCompanyTag ||
+			(data.FreeCompanyTag == null &&
+				!GameDataResolver.IsFreeCompanyTagShown(this.dataManager, data)))
+		{
+			return;
+		}
+
+		this.characterDirectory.QueueRefetch(data.ContentId);
 	}
 
 	private void RecordRenameIfChanged(PlayerLocalData data)
