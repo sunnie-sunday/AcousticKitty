@@ -23,6 +23,13 @@ public sealed partial class CharacterDirectory : IDisposable
 
 	private static readonly TimeSpan RecheckCooldown = TimeSpan.FromDays(7);
 
+	private static readonly string QueueIndexFilter =
+		$"LookupState = {(int)NearbyLookupState.Pending}";
+
+	private static readonly string PendingQuery =
+		"SELECT * FROM KnownCharacters INDEXED BY KnownCharacters_Queue " +
+		$"WHERE {CharacterDirectory.QueueIndexFilter} ";
+
 	private readonly SQLiteConnection connection;
 	private readonly object gate = new();
 	private readonly IPluginLog log;
@@ -242,29 +249,23 @@ public sealed partial class CharacterDirectory : IDisposable
 		this.Read<IReadOnlyList<KnownCharacter>>(
 			() =>
 			{
-				var prioritized = this.connection.Table<KnownCharacterRow>()
-					.Where(row =>
-						row.LookupState == (int)NearbyLookupState.Pending && row.DueAt != null)
-					.OrderBy(row => row.DueAt)
-					.Take(limit)
-					.Select(ToKnownCharacter)
-					.ToArray();
+				var prioritized = this.connection.Query<KnownCharacterRow>(
+					CharacterDirectory.PendingQuery +
+					"AND DueAt IS NOT NULL ORDER BY DueAt, FirstSeenAt LIMIT ?",
+					limit);
 
-				var remainingLimit = limit - prioritized.Length;
+				var remainingLimit = limit - prioritized.Count;
 				if (remainingLimit <= 0)
 				{
-					return prioritized;
+					return prioritized.Select(ToKnownCharacter).ToArray();
 				}
 
-				var remainder = this.connection.Table<KnownCharacterRow>()
-					.Where(row =>
-						row.LookupState == (int)NearbyLookupState.Pending && row.DueAt == null)
-					.OrderBy(row => row.LastSeenAt)
-					.Take(remainingLimit)
-					.Select(ToKnownCharacter)
-					.ToArray();
+				var remainder = this.connection.Query<KnownCharacterRow>(
+					CharacterDirectory.PendingQuery +
+					"AND DueAt IS NULL ORDER BY FirstSeenAt LIMIT ?",
+					remainingLimit);
 
-				return prioritized.Concat(remainder).ToArray();
+				return prioritized.Concat(remainder).Select(ToKnownCharacter).ToArray();
 			},
 			Array.Empty<KnownCharacter>());
 
@@ -426,7 +427,7 @@ public sealed partial class CharacterDirectory : IDisposable
 		connection.Execute(
 			"CREATE INDEX IF NOT EXISTS KnownCharacters_Queue " +
 			"ON KnownCharacters (DueAt, FirstSeenAt) " +
-			$"WHERE LookupState = {(int)NearbyLookupState.Pending}");
+			$"WHERE {CharacterDirectory.QueueIndexFilter}");
 		connection.Execute(
 			"CREATE INDEX IF NOT EXISTS KnownCharacters_LastName " +
 			"ON KnownCharacters (substr(Name, instr(Name, ' ') + 1) COLLATE NOCASE)");
