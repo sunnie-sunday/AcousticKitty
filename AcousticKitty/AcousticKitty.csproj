@@ -1,18 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project Sdk="Dalamud.NET.Sdk/15.0.0">
 	<PropertyGroup>
-		<Version>0.3.1.0</Version>
-		<ReportVersion>v2026.11.22</ReportVersion>
+		<Version>0.3.2.0</Version>
+		<ReportVersion>v2026.11.29</ReportVersion>
 		<!-- Manifest fields -->
 		<Author>Sunnie Sunday</Author>
 		<Name>Acoustic Kitty</Name>
 		<Punchline>Counterintelligence plugin.</Punchline>
-		<Description>Cross-references nearby in-game characters against their Lodestone profile, and flags known EchoVault sightings contributors (stalkers) from a list bundled with the plugin. Only The Lodestone is ever contacted.</Description>
+		<Description>Cross-references nearby in-game characters against their Lodestone profile, and flags known EchoVault sightings contributors (stalkers) from a list bundled with the plugin.</Description>
 		<RepoUrl>https://github.com/sunnie-sunday/AcousticKitty</RepoUrl>
 		<Tags>Lodestone;Character;Profile</Tags>
 		<!-- Only used for a real (non-dev) install -->
 		<IconUrl>https://raw.githubusercontent.com/sunnie-sunday/AcousticKitty/main/images/icon.png</IconUrl>
-		<!-- The game (and Dalamud itself) is always a Windows x64 binary, even when run under Wine/Proton on Linux -->
+		<!-- Always a Windows x64 binary, even when run under Wine/Proton on Linux -->
 		<RuntimeIdentifier>win-x64</RuntimeIdentifier>
 		<SelfContained>false</SelfContained>
 		<AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
