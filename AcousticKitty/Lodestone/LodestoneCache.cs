@@ -11,6 +11,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using AcousticKitty.Common;
+using Dalamud.Plugin.Services;
 using SQLite;
 
 namespace AcousticKitty.Lodestone;
@@ -19,18 +20,21 @@ public sealed partial class LodestoneCache : IDisposable
 {
 	private const int BulkQueryBatchSize = 500;
 
+	private static readonly StoreMigrationStep[] MigrationSteps = [];
+
 	private readonly SQLiteConnection connection;
 	private readonly object gate = new();
 	private bool disposed;
 
 	#region Public API
 
-	public LodestoneCache(string pluginConfigDirectory)
+	public LodestoneCache(string pluginConfigDirectory, IPluginLog log)
 	{
 		Directory.CreateDirectory(pluginConfigDirectory);
 		var databasePath = Path.Combine(pluginConfigDirectory, "lodestone-cache.db3");
 
-		this.connection = new SQLiteConnection(databasePath);
+		this.connection =
+			Migrations.OpenStore(databasePath, LodestoneCache.MigrationSteps, log);
 		this.connection.CreateTable<ResolvedCharacterRow>();
 		this.connection.CreateTable<CachedProfileRow>();
 		this.connection.CreateTable<PinnedProfileRow>();

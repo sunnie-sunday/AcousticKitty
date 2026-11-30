@@ -23,6 +23,8 @@ public sealed partial class CharacterDirectory : IDisposable
 
 	private static readonly TimeSpan RecheckCooldown = TimeSpan.FromDays(7);
 
+	private static readonly StoreMigrationStep[] MigrationSteps = [];
+
 	private readonly SQLiteConnection connection;
 	private readonly object gate = new();
 	private readonly IPluginLog log;
@@ -37,7 +39,8 @@ public sealed partial class CharacterDirectory : IDisposable
 		Directory.CreateDirectory(pluginConfigDirectory);
 		var databasePath = Path.Combine(pluginConfigDirectory, "character-cache.db3");
 
-		this.connection = new SQLiteConnection(databasePath);
+		this.connection =
+			Migrations.OpenStore(databasePath, CharacterDirectory.MigrationSteps, log);
 		this.connection.CreateTable<KnownCharacterRow>();
 		this.nameHistory = new NameHistoryStore(this.connection, this.gate, () => this.disposed);
 		DatabaseVacuum.RunInBackground(this.connection, this.gate, () => this.disposed);

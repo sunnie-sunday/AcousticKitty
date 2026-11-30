@@ -64,14 +64,23 @@ public sealed class Plugin : IDalamudPlugin
 	{
 		this.Configuration = PluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
 
+		this.lodestoneCache = new LodestoneCache(PluginInterface.ConfigDirectory.FullName, Log);
+		try
+		{
+			this.characterDirectory =
+				new CharacterDirectory(PluginInterface.ConfigDirectory.FullName, Log);
+		}
+		catch
+		{
+			this.lodestoneCache.Dispose();
+			throw;
+		}
+
 		this.LodestoneClient = new LodestoneClient(Log);
 		this.echoList =
 			new EchoList(PluginInterface.AssemblyLocation.DirectoryName!, DataManager, Log);
-		this.lodestoneCache = new LodestoneCache(PluginInterface.ConfigDirectory.FullName);
-		this.characterDirectory =
-			new CharacterDirectory(PluginInterface.ConfigDirectory.FullName, Log);
 
-		UpdateMigrations.Run(
+		Migrations.RunConfiguration(
 			this.Configuration, PluginInterface.ConfigDirectory.FullName, this.characterDirectory, Log);
 
 		this.freeCompanyIdIndex =
