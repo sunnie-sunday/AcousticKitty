@@ -81,7 +81,7 @@ public sealed class Plugin : IDalamudPlugin
 			new EchoList(PluginInterface.AssemblyLocation.DirectoryName!, DataManager, Log);
 
 		Migrations.RunConfiguration(
-			this.Configuration, PluginInterface.ConfigDirectory.FullName, this.characterDirectory, Log);
+			this.Configuration, PluginInterface.ConfigDirectory.FullName, Log);
 
 		this.freeCompanyIdIndex =
 			new FreeCompanyIdIndex(this.characterDirectory, this.lodestoneCache, DataManager);

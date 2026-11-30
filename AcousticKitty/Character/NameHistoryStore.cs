@@ -32,14 +32,14 @@ internal sealed partial class NameHistoryStore
 			ContentId = (long)contentId,
 			Name = name,
 			HomeWorldName = homeWorldName,
-			SeenUntilUtc = UtcTimestamp.Format(seenUntilUtc),
+			SeenUntil = UtcTimestamp.ToStored(seenUntilUtc),
 		}));
 
 	public void RecordPastName(
 		ulong contentId, string name, string homeWorldName, DateTime seenUntilUtc) =>
 		this.Write(() =>
 		{
-			var seenUntil = UtcTimestamp.Format(seenUntilUtc);
+			var seenUntil = UtcTimestamp.ToStored(seenUntilUtc);
 			var existing = this.connection.Table<NameHistoryRow>()
 				.Where(row => row.ContentId == (long)contentId && row.Name == name &&
 					row.HomeWorldName == homeWorldName)
@@ -52,12 +52,12 @@ internal sealed partial class NameHistoryStore
 					ContentId = (long)contentId,
 					Name = name,
 					HomeWorldName = homeWorldName,
-					SeenUntilUtc = seenUntil,
+					SeenUntil = seenUntil,
 				});
 			}
-			else if (string.CompareOrdinal(existing.SeenUntilUtc, seenUntil) < 0)
+			else if (existing.SeenUntil < seenUntil)
 			{
-				existing.SeenUntilUtc = seenUntil;
+				existing.SeenUntil = seenUntil;
 				this.connection.Update(existing);
 			}
 		});
@@ -75,11 +75,11 @@ internal sealed partial class NameHistoryStore
 		this.Read<IReadOnlyList<(ulong ContentId, NameHistoryEntry Entry)>>(
 			() => this.connection.Table<NameHistoryRow>()
 				.Where(row => contentIds.Contains(row.ContentId))
-				.OrderByDescending(row => row.SeenUntilUtc)
+				.OrderByDescending(row => row.SeenUntil)
 				.ThenByDescending(row => row.Id)
 				.ToList()
 				.Select(row => ((ulong)row.ContentId, new NameHistoryEntry(
-					row.Name, row.HomeWorldName, UtcTimestamp.Parse(row.SeenUntilUtc))))
+					row.Name, row.HomeWorldName, UtcTimestamp.FromStored(row.SeenUntil))))
 				.ToArray(),
 			Array.Empty<(ulong, NameHistoryEntry)>());
 
@@ -115,6 +115,6 @@ internal sealed partial class NameHistoryStore
 		public long ContentId { get; set; }
 		public string Name { get; set; } = string.Empty;
 		public string HomeWorldName { get; set; } = string.Empty;
-		public string SeenUntilUtc { get; set; } = string.Empty;
+		public long SeenUntil { get; set; }
 	}
 }

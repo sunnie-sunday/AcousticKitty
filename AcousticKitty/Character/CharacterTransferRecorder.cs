@@ -38,6 +38,6 @@ public static class CharacterTransferRecorder
 		lodestoneCache.RenameCharacter(oldKey, newKey, newName, newHomeWorldId, lodestoneId.Value);
 
 		characterDirectory.SetLookupResult(
-			contentId, lodestoneId, NearbyLookupState.Pending, null, priorityAtUtc: DateTime.UtcNow);
+			contentId, lodestoneId, NearbyLookupState.Pending, null, dueAtUtc: DateTime.UtcNow);
 	}
 }

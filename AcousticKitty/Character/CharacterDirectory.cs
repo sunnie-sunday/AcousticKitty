@@ -23,8 +23,6 @@ public sealed partial class CharacterDirectory : IDisposable
 
 	private static readonly TimeSpan RecheckCooldown = TimeSpan.FromDays(7);
 
-	private static readonly StoreMigrationStep[] MigrationSteps = [];
-
 	private readonly SQLiteConnection connection;
 	private readonly object gate = new();
 	private readonly IPluginLog log;
@@ -40,8 +38,9 @@ public sealed partial class CharacterDirectory : IDisposable
 		var databasePath = Path.Combine(pluginConfigDirectory, "character-cache.db3");
 
 		this.connection =
-			Migrations.OpenStore(databasePath, CharacterDirectory.MigrationSteps, log);
+			Migrations.OpenStore(databasePath, Migrations.CharacterCacheSteps, log);
 		this.connection.CreateTable<KnownCharacterRow>();
+		CharacterDirectory.CreateQueryIndexes(this.connection);
 		this.nameHistory = new NameHistoryStore(this.connection, this.gate, () => this.disposed);
 		DatabaseVacuum.RunInBackground(this.connection, this.gate, () => this.disposed);
 	}
@@ -55,25 +54,27 @@ public sealed partial class CharacterDirectory : IDisposable
 			},
 			null);
 
-	public KnownCharacter? TryGetByNameWorldKey(string nameWorldKey) =>
+	public KnownCharacter? TryGetByNameWorld(string name, uint homeWorldId) =>
 		this.Read<KnownCharacter?>(
 			() =>
 			{
 				var row = this.connection.Table<KnownCharacterRow>()
-					.FirstOrDefault(r => r.NameWorldKey == nameWorldKey &&
+					.FirstOrDefault(r => r.Name == name && r.HomeWorldId == homeWorldId &&
 						r.LookupState != (int)NearbyLookupState.Transferred &&
 						r.LookupState != (int)NearbyLookupState.Deleted);
 				return row == null ? null : ToKnownCharacter(row);
 			},
 			null);
 
-	public KnownCharacter? TryGetActiveHolder(string nameWorldKey, ulong exceptContentId) =>
+	public KnownCharacter? TryGetActiveHolder(
+		string name, uint homeWorldId, ulong exceptContentId) =>
 		this.Read<KnownCharacter?>(
 			() =>
 			{
 				var except = (long)exceptContentId;
 				var row = this.connection.Table<KnownCharacterRow>()
-					.FirstOrDefault(r => r.NameWorldKey == nameWorldKey && r.ContentId != except &&
+					.FirstOrDefault(r => r.Name == name && r.HomeWorldId == homeWorldId &&
+						r.ContentId != except &&
 						r.LookupState != (int)NearbyLookupState.Transferred &&
 						r.LookupState != (int)NearbyLookupState.Deleted);
 				return row == null ? null : ToKnownCharacter(row);
@@ -82,10 +83,10 @@ public sealed partial class CharacterDirectory : IDisposable
 
 	public void PromoteMatureConflictHolds(DateTime nowUtc) =>
 		this.Write(() => this.connection.Execute(
-			"UPDATE KnownCharacters SET LookupState = ?, PriorityAtUtc = NULL " +
-			"WHERE LookupState = ? AND PriorityAtUtc IS NOT NULL AND PriorityAtUtc <= ?",
+			"UPDATE KnownCharacters SET LookupState = ?, DueAt = NULL " +
+			"WHERE LookupState = ? AND DueAt IS NOT NULL AND DueAt <= ?",
 			(int)NearbyLookupState.Pending, (int)NearbyLookupState.ConflictHold,
-			UtcTimestamp.Format(nowUtc)));
+			UtcTimestamp.ToStored(nowUtc)));
 
 	public bool HoldIfLodestoneIdTaken(ulong contentId, ulong lodestoneId, DateTime nowUtc)
 	{
@@ -97,11 +98,11 @@ public sealed partial class CharacterDirectory : IDisposable
 
 		this.SetLookupResult(
 			contentId, null, NearbyLookupState.ConflictHold, null,
-			priorityAtUtc: nowUtc + CharacterDirectory.ReuseHoldDuration);
+			dueAtUtc: nowUtc + CharacterDirectory.ReuseHoldDuration);
 		return true;
 	}
 
-	public void ReleaseLodestoneId(ulong lodestoneId, ulong keptContentId, DateTime priorityAtUtc)
+	public void ReleaseLodestoneId(ulong lodestoneId, ulong keptContentId, DateTime dueAtUtc)
 	{
 		var id = (long)lodestoneId;
 		var kept = (long)keptContentId;
@@ -115,7 +116,7 @@ public sealed partial class CharacterDirectory : IDisposable
 		{
 			this.SetLookupResult(
 				contentId, null, NearbyLookupState.Pending, null, clearOverride: false,
-				priorityAtUtc: priorityAtUtc);
+				dueAtUtc: dueAtUtc);
 		}
 	}
 
@@ -145,13 +146,12 @@ public sealed partial class CharacterDirectory : IDisposable
 
 			row.Name = newName;
 			row.HomeWorldId = newHomeWorldId;
-			row.NameWorldKey = CharacterKey.Build(newName, newHomeWorldId);
 			this.connection.Update(row);
 		});
 
 	public void UpsertSnapshots(
-		IReadOnlyList<(ulong ContentId, string NameWorldKey, PlayerLocalData Data, DateTime LastSeenUtc,
-			bool FreeCompanyTagShown)> snapshots)
+		IReadOnlyList<(PlayerLocalData Data, DateTime LastSeenUtc, bool FreeCompanyTagShown)>
+			snapshots)
 	{
 		if (snapshots.Count == 0)
 		{
@@ -163,15 +163,14 @@ public sealed partial class CharacterDirectory : IDisposable
 			foreach (var snapshot in snapshots)
 			{
 				this.UpsertSnapshotRow(
-					snapshot.ContentId, snapshot.NameWorldKey, snapshot.Data, snapshot.LastSeenUtc,
-					snapshot.FreeCompanyTagShown);
+					snapshot.Data, snapshot.LastSeenUtc, snapshot.FreeCompanyTagShown);
 			}
 		}));
 	}
 
 	public void SetLookupResult(
 		ulong contentId, ulong? lodestoneId, NearbyLookupState state, string? errorMessage,
-		bool clearOverride = true, DateTime? priorityAtUtc = null) =>
+		bool clearOverride = true, DateTime? dueAtUtc = null) =>
 		this.Write(() =>
 		{
 			var row = this.connection.Find<KnownCharacterRow>((long)contentId);
@@ -190,15 +189,15 @@ public sealed partial class CharacterDirectory : IDisposable
 					: state;
 			row.LookupState = (int)newState;
 			row.LookupErrorMessage = errorMessage;
-			if (priorityAtUtc.HasValue)
+			if (dueAtUtc.HasValue)
 			{
-				row.PriorityAtUtc = UtcTimestamp.Format(priorityAtUtc.Value);
+				row.DueAt = UtcTimestamp.ToStored(dueAtUtc.Value);
 			}
 			else if (newState is NearbyLookupState.NotFound or NearbyLookupState.AccessRestricted
 				or NearbyLookupState.Deleted or NearbyLookupState.Error)
 			{
-				row.PriorityAtUtc =
-					UtcTimestamp.Format(DateTime.UtcNow + CharacterDirectory.RecheckCooldown);
+				row.DueAt =
+					UtcTimestamp.ToStored(DateTime.UtcNow + CharacterDirectory.RecheckCooldown);
 			}
 
 			if (clearOverride)
@@ -209,35 +208,7 @@ public sealed partial class CharacterDirectory : IDisposable
 			this.connection.Update(row);
 		});
 
-	public int MigrateLegacyGenderToCustomize()
-	{
-		lock (this.gate)
-		{
-			if (this.disposed ||
-				!this.connection.GetTableInfo("KnownCharacters").Any(column => column.Name == "Gender"))
-			{
-				return 0;
-			}
-
-			var migrated = 0;
-			this.connection.RunInTransaction(() =>
-			{
-				var rows = this.connection.Table<LegacyGenderRow>()
-					.Where(row => row.Customize == null && row.Gender != null)
-					.ToList();
-				foreach (var row in rows)
-				{
-					row.Customize = CustomizeEncoding.EncodeBlankWithGender(row.Gender);
-					row.Gender = null;
-					this.connection.Update(row);
-					migrated += row.Customize != null ? 1 : 0;
-				}
-			});
-			return migrated;
-		}
-	}
-
-	public void QueueOverride(ulong contentId, ulong lodestoneId, DateTime priorityAtUtc) =>
+	public void QueueOverride(ulong contentId, ulong lodestoneId, DateTime dueAtUtc) =>
 		this.Write(() =>
 		{
 			var row = this.connection.Find<KnownCharacterRow>((long)contentId);
@@ -248,7 +219,7 @@ public sealed partial class CharacterDirectory : IDisposable
 
 			row.LookupState = (int)NearbyLookupState.Pending;
 			row.LookupErrorMessage = null;
-			row.PriorityAtUtc = UtcTimestamp.Format(priorityAtUtc);
+			row.DueAt = UtcTimestamp.ToStored(dueAtUtc);
 			row.OverrideLodestoneId = (long)lodestoneId;
 			this.connection.Update(row);
 		});
@@ -263,7 +234,7 @@ public sealed partial class CharacterDirectory : IDisposable
 			}
 
 			row.LookupState = (int)NearbyLookupState.Pending;
-			row.PriorityAtUtc = null;
+			row.DueAt = null;
 			this.connection.Update(row);
 		});
 
@@ -273,8 +244,8 @@ public sealed partial class CharacterDirectory : IDisposable
 			{
 				var prioritized = this.connection.Table<KnownCharacterRow>()
 					.Where(row =>
-						row.LookupState == (int)NearbyLookupState.Pending && row.PriorityAtUtc != null)
-					.OrderBy(row => row.PriorityAtUtc)
+						row.LookupState == (int)NearbyLookupState.Pending && row.DueAt != null)
+					.OrderBy(row => row.DueAt)
 					.Take(limit)
 					.Select(ToKnownCharacter)
 					.ToArray();
@@ -287,8 +258,8 @@ public sealed partial class CharacterDirectory : IDisposable
 
 				var remainder = this.connection.Table<KnownCharacterRow>()
 					.Where(row =>
-						row.LookupState == (int)NearbyLookupState.Pending && row.PriorityAtUtc == null)
-					.OrderBy(row => row.LastSeenUtc)
+						row.LookupState == (int)NearbyLookupState.Pending && row.DueAt == null)
+					.OrderBy(row => row.LastSeenAt)
 					.Take(remainingLimit)
 					.Select(ToKnownCharacter)
 					.ToArray();
@@ -304,7 +275,7 @@ public sealed partial class CharacterDirectory : IDisposable
 					row.LookupState == (int)NearbyLookupState.Found ||
 					row.LookupState == (int)NearbyLookupState.AccessRestricted ||
 					row.LookupState == (int)NearbyLookupState.Deleted)
-				.OrderBy(row => row.LastSeenUtc)
+				.OrderBy(row => row.LastSeenAt)
 				.Select(ToKnownCharacter)
 				.ToArray(),
 			Array.Empty<KnownCharacter>());
@@ -323,7 +294,7 @@ public sealed partial class CharacterDirectory : IDisposable
 		this.Read<IReadOnlyList<KnownCharacter>>(
 			() => this.connection.Table<KnownCharacterRow>()
 				.Where(row => row.LookupState == (int)NearbyLookupState.NotFound)
-				.OrderBy(row => row.LastSeenUtc)
+				.OrderBy(row => row.LastSeenAt)
 				.Select(ToKnownCharacter)
 				.ToArray(),
 			Array.Empty<KnownCharacter>());
@@ -339,8 +310,9 @@ public sealed partial class CharacterDirectory : IDisposable
 
 	public IReadOnlyList<string> GetAllNameWorldKeys() =>
 		this.Read<IReadOnlyList<string>>(
-			() => this.connection.Query<NameWorldKeyRow>("SELECT NameWorldKey FROM KnownCharacters")
-				.Select(row => row.NameWorldKey)
+			() => this.connection
+				.Query<NameWorldRow>("SELECT Name, HomeWorldId FROM KnownCharacters")
+				.Select(row => CharacterKey.Build(row.Name, (uint)row.HomeWorldId))
 				.ToArray(),
 			Array.Empty<string>());
 
@@ -400,21 +372,22 @@ public sealed partial class CharacterDirectory : IDisposable
 	}
 
 	private void UpsertSnapshotRow(
-		ulong contentId, string nameWorldKey, PlayerLocalData data, DateTime lastSeenUtc,
-		bool freeCompanyTagShown)
+		PlayerLocalData data, DateTime lastSeenUtc, bool freeCompanyTagShown)
 	{
-		var existing = this.connection.Find<KnownCharacterRow>((long)contentId);
+		var existing = this.connection.Find<KnownCharacterRow>((long)data.ContentId);
 		var isBackFromTransfer = existing is { LookupState: (int)NearbyLookupState.Transferred } &&
-			existing.NameWorldKey != nameWorldKey;
+			(!string.Equals(existing.Name, data.Name, StringComparison.OrdinalIgnoreCase) ||
+				existing.HomeWorldId != data.HomeWorldId);
 		var keepsStoredTag = existing != null && existing.HomeWorldId == data.HomeWorldId &&
 			data.FreeCompanyTag == null && !freeCompanyTagShown;
+		var seenAt = UtcTimestamp.ToStored(lastSeenUtc);
 		var row = existing ?? new KnownCharacterRow
 		{
-			ContentId = (long)contentId,
+			ContentId = (long)data.ContentId,
 			LookupState = (int)NearbyLookupState.Pending,
+			FirstSeenAt = seenAt,
 		};
 
-		row.NameWorldKey = nameWorldKey;
 		row.Name = data.Name;
 		row.HomeWorldId = data.HomeWorldId;
 		row.CurrentWorldId = data.CurrentWorldId;
@@ -427,14 +400,15 @@ public sealed partial class CharacterDirectory : IDisposable
 
 		row.TitleId = data.TitleId;
 		row.TerritoryId = data.TerritoryId;
-		row.Customize = data.Customize;
-		row.LastSeenUtc = UtcTimestamp.Format(lastSeenUtc);
+		row.Customize = CustomizeEncoding.ToStored(data.Customize);
+		row.LastSeenAt = seenAt;
+		row.FirstSeenAt = Math.Min(row.FirstSeenAt, seenAt);
 
 		if (isBackFromTransfer ||
 			(existing != null && CharacterDirectory.IsRecheckDue(existing, lastSeenUtc)))
 		{
 			row.LookupState = (int)NearbyLookupState.Pending;
-			row.PriorityAtUtc = null;
+			row.DueAt = null;
 		}
 
 		if (existing == null)
@@ -447,11 +421,22 @@ public sealed partial class CharacterDirectory : IDisposable
 		}
 	}
 
+	private static void CreateQueryIndexes(SQLiteConnection connection)
+	{
+		connection.Execute(
+			"CREATE INDEX IF NOT EXISTS KnownCharacters_Queue " +
+			"ON KnownCharacters (DueAt, FirstSeenAt) " +
+			$"WHERE LookupState = {(int)NearbyLookupState.Pending}");
+		connection.Execute(
+			"CREATE INDEX IF NOT EXISTS KnownCharacters_LastName " +
+			"ON KnownCharacters (substr(Name, instr(Name, ' ') + 1) COLLATE NOCASE)");
+	}
+
 	private static bool IsRecheckDue(KnownCharacterRow row, DateTime seenUtc) =>
 		row.LookupState is (int)NearbyLookupState.NotFound
 			or (int)NearbyLookupState.AccessRestricted or (int)NearbyLookupState.Deleted
 			or (int)NearbyLookupState.Error &&
-		(row.PriorityAtUtc == null || UtcTimestamp.Parse(row.PriorityAtUtc) <= seenUtc);
+		(row.DueAt == null || row.DueAt <= UtcTimestamp.ToStored(seenUtc));
 
 	private static KnownCharacter ToKnownCharacter(KnownCharacterRow row) => new(
 		new PlayerLocalData(
@@ -464,12 +449,12 @@ public sealed partial class CharacterDirectory : IDisposable
 			(uint)row.TitleId,
 			(uint)row.TerritoryId,
 			(uint)row.CurrentWorldId,
-			row.Customize),
-		UtcTimestamp.Parse(row.LastSeenUtc),
+			CustomizeEncoding.FromStored(row.Customize)),
+		UtcTimestamp.FromStored(row.LastSeenAt),
 		row.LodestoneId.HasValue ? (ulong)row.LodestoneId.Value : null,
 		(NearbyLookupState)row.LookupState,
 		row.LookupErrorMessage,
-		row.PriorityAtUtc != null ? UtcTimestamp.Parse(row.PriorityAtUtc) : null,
+		row.DueAt is { } dueAt ? UtcTimestamp.FromStored(dueAt) : null,
 		row.OverrideLodestoneId.HasValue ? (ulong)row.OverrideLodestoneId.Value : null);
 
 	#endregion
@@ -482,9 +467,11 @@ public sealed partial class CharacterDirectory : IDisposable
 		[PrimaryKey]
 		public long ContentId { get; set; }
 
-		[Indexed]
-		public string NameWorldKey { get; set; } = string.Empty;
+		[Collation("NOCASE")]
+		[Indexed("KnownCharacters_Name_HomeWorldId", 1)]
 		public string Name { get; set; } = string.Empty;
+
+		[Indexed("KnownCharacters_Name_HomeWorldId", 2)]
 		public long HomeWorldId { get; set; }
 		public long CurrentWorldId { get; set; }
 		public long JobId { get; set; }
@@ -492,34 +479,27 @@ public sealed partial class CharacterDirectory : IDisposable
 		public string? FreeCompanyTag { get; set; }
 		public long TitleId { get; set; }
 		public long TerritoryId { get; set; }
-		public string? Customize { get; set; }
-		public string LastSeenUtc { get; set; } = string.Empty;
+		public byte[]? Customize { get; set; }
+
+		[Indexed("KnownCharacters_LookupState_LastSeenAt", 2)]
+		public long LastSeenAt { get; set; }
+		public long FirstSeenAt { get; set; }
 
 		[Indexed]
 		public long? LodestoneId { get; set; }
 
-		[Indexed]
+		[Indexed("KnownCharacters_LookupState_LastSeenAt", 1)]
 		public int LookupState { get; set; } = (int)NearbyLookupState.Pending;
 		public string? LookupErrorMessage { get; set; }
-		public string? PriorityAtUtc { get; set; }
+		public long? DueAt { get; set; }
 		public long? OverrideLodestoneId { get; set; }
 		public int ConsecutiveFailureCount { get; set; }
 	}
 
-	[Table("KnownCharacters")]
-	private sealed class LegacyGenderRow
+	private sealed class NameWorldRow
 	{
-		[PrimaryKey]
-		public long ContentId { get; set; }
-
-		public string? Gender { get; set; }
-
-		public string? Customize { get; set; }
-	}
-
-	private sealed class NameWorldKeyRow
-	{
-		public string NameWorldKey { get; set; } = string.Empty;
+		public string Name { get; set; } = string.Empty;
+		public long HomeWorldId { get; set; }
 	}
 
 	#endregion

@@ -25,7 +25,27 @@ internal static class CustomizeEncoding
 {
 	public static string Encode(byte[] customize) => Convert.ToBase64String(customize);
 
-	public static string? EncodeBlankWithGender(string? gender)
+	public static string? FromStored(byte[]? stored) =>
+		stored == null ? null : CustomizeEncoding.Encode(stored);
+
+	public static byte[]? ToStored(string? customizeBase64)
+	{
+		if (string.IsNullOrEmpty(customizeBase64))
+		{
+			return null;
+		}
+
+		try
+		{
+			return Convert.FromBase64String(customizeBase64);
+		}
+		catch (FormatException)
+		{
+			return null;
+		}
+	}
+
+	public static byte[]? BlankWithGender(string? gender)
 	{
 		if (gender is not ("M" or "F"))
 		{
@@ -34,33 +54,14 @@ internal static class CustomizeEncoding
 
 		var bytes = new byte[Unsafe.SizeOf<NativeCustomizeData>()];
 		bytes[(int)CustomizeIndex.Gender] = gender == "F" ? (byte)1 : (byte)0;
-		return CustomizeEncoding.Encode(bytes);
+		return bytes;
 	}
 
-	public static string DecodeGender(string? customizeBase64)
-	{
-		if (string.IsNullOrEmpty(customizeBase64))
-		{
-			return string.Empty;
-		}
-
-		byte[] bytes;
-		try
-		{
-			bytes = Convert.FromBase64String(customizeBase64);
-		}
-		catch (FormatException)
-		{
-			return string.Empty;
-		}
-
-		if (bytes.Length <= (int)CustomizeIndex.Gender)
-		{
-			return string.Empty;
-		}
-
-		return bytes[(int)CustomizeIndex.Gender] == 0 ? "M" : "F";
-	}
+	public static string DecodeGender(string? customizeBase64) =>
+		CustomizeEncoding.ToStored(customizeBase64) is { } bytes &&
+		bytes.Length > (int)CustomizeIndex.Gender
+			? bytes[(int)CustomizeIndex.Gender] == 0 ? "M" : "F"
+			: string.Empty;
 }
 
 internal static class UtcTimestamp
@@ -71,6 +72,12 @@ internal static class UtcTimestamp
 	public static DateTime Parse(string text) =>
 		DateTimeOffset.Parse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind)
 			.UtcDateTime;
+
+	public static long ToStored(DateTime utcDateTime) =>
+		(utcDateTime.Ticks - DateTime.UnixEpoch.Ticks) / TimeSpan.TicksPerMillisecond;
+
+	public static DateTime FromStored(long unixMilliseconds) =>
+		DateTime.UnixEpoch.AddMilliseconds(unixMilliseconds);
 }
 
 internal static class DisplayFormat

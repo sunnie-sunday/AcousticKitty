@@ -218,9 +218,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 		{
 			this.RecordRenameIfChanged(data);
 			this.RefetchIfFreeCompanyTagChanged(data);
-			var nameWorldKey = CharacterKey.Build(data.Name, data.HomeWorldId);
-			return (data.ContentId, nameWorldKey, data, scanUtc,
-				GameDataResolver.IsFreeCompanyTagShown(this.dataManager, data));
+			return (data, scanUtc, GameDataResolver.IsFreeCompanyTagShown(this.dataManager, data));
 		}).ToArray();
 		this.characterDirectory.UpsertSnapshots(rows);
 
@@ -324,7 +322,8 @@ public sealed partial class NearbyCharactersService : IDisposable
 	private void HandleNameReuseIfDetected(PlayerLocalData data, DateTime seenUtc)
 	{
 		var nameWorldKey = CharacterKey.Build(data.Name, data.HomeWorldId);
-		var priorHolder = this.characterDirectory.TryGetActiveHolder(nameWorldKey, data.ContentId);
+		var priorHolder = this.characterDirectory.TryGetActiveHolder(
+			data.Name, data.HomeWorldId, data.ContentId);
 		if (priorHolder == null || priorHolder.LastSeenUtc > seenUtc)
 		{
 			return;
@@ -352,7 +351,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 		{
 			this.characterDirectory.SetLookupResult(
 				data.ContentId, null, NearbyLookupState.ConflictHold, null,
-				priorityAtUtc: seenUtc + CharacterDirectory.ReuseHoldDuration);
+				dueAtUtc: seenUtc + CharacterDirectory.ReuseHoldDuration);
 		}
 	}
 

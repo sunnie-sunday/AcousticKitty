@@ -20,8 +20,6 @@ public sealed partial class LodestoneCache : IDisposable
 {
 	private const int BulkQueryBatchSize = 500;
 
-	private static readonly StoreMigrationStep[] MigrationSteps = [];
-
 	private readonly SQLiteConnection connection;
 	private readonly object gate = new();
 	private bool disposed;
@@ -34,7 +32,7 @@ public sealed partial class LodestoneCache : IDisposable
 		var databasePath = Path.Combine(pluginConfigDirectory, "lodestone-cache.db3");
 
 		this.connection =
-			Migrations.OpenStore(databasePath, LodestoneCache.MigrationSteps, log);
+			Migrations.OpenStore(databasePath, Migrations.LodestoneCacheSteps, log);
 		this.connection.CreateTable<ResolvedCharacterRow>();
 		this.connection.CreateTable<CachedProfileRow>();
 		this.connection.CreateTable<PinnedProfileRow>();

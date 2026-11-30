@@ -396,7 +396,8 @@ public sealed class GroupSearchService(
 				continue;
 			}
 
-			viewModel.KnownCharacter = characterDirectory.TryGetByNameWorldKey(nameWorldKey);
+			viewModel.KnownCharacter =
+				characterDirectory.TryGetByNameWorld(entry.Name, entry.HomeWorldId);
 
 			if (viewModel.KnownCharacter == null &&
 				characterDirectory.TryGetByLodestoneId(entry.CharacterId) is { } matchedByLodestoneId)
@@ -541,7 +542,7 @@ public sealed class GroupSearchService(
 		{
 			characterDirectory.SetLookupResult(
 				contentId, lodestoneId, NearbyLookupState.Pending, null, clearOverride: false,
-				priorityAtUtc: DateTime.UtcNow);
+				dueAtUtc: DateTime.UtcNow);
 			return;
 		}
 
