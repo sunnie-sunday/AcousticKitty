@@ -83,10 +83,6 @@ internal sealed partial class NameHistoryStore
 				.ToArray(),
 			Array.Empty<(ulong, NameHistoryEntry)>());
 
-	public void DeleteForContentIds(IReadOnlyList<long> contentIds) =>
-		this.Write(() =>
-			this.connection.Table<NameHistoryRow>().Delete(row => contentIds.Contains(row.ContentId)));
-
 	private T Read<T>(Func<T> body, T whenDisposed)
 	{
 		lock (this.gate)

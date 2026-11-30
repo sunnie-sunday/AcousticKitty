@@ -23,7 +23,6 @@ public sealed partial class NearbyCharactersService : IDisposable
 {
 	private static readonly TimeSpan ScanInterval = TimeSpan.FromSeconds(10);
 	private static readonly TimeSpan QueueRebuildInterval = TimeSpan.FromSeconds(1);
-	private static readonly TimeSpan PeriodicUpkeepInterval = TimeSpan.FromMinutes(15);
 	private static readonly TimeSpan NoWorkPollInterval = TimeSpan.FromSeconds(1);
 
 	internal const int MaxQueueSnapshotSize = 5_000;
@@ -48,7 +47,6 @@ public sealed partial class NearbyCharactersService : IDisposable
 	private DateTime lastScanUtc = DateTime.MinValue;
 	private DateTime lastQueueRebuildUtc = DateTime.MinValue;
 	private int queueRebuildInFlight;
-	private DateTime lastPeriodicUpkeepUtc = DateTime.MinValue;
 	private int drainingFlag;
 	private volatile bool isProcessingScan;
 	private CancellationTokenSource? drainStopCts;
@@ -248,30 +246,11 @@ public sealed partial class NearbyCharactersService : IDisposable
 
 		this.currentlyNearby = liveList;
 		this.RebuildQueueSnapshot();
-		this.RunPeriodicUpkeepIfDue();
 
 		if (this.configuration.NearbySearchMode == NearbySearchMode.Auto)
 		{
 			this.RunSearchOnce();
 		}
-	}
-
-	private void RunPeriodicUpkeepIfDue()
-	{
-		var now = DateTime.UtcNow;
-		if (now - this.lastPeriodicUpkeepUtc < PeriodicUpkeepInterval)
-		{
-			return;
-		}
-
-		this.lastPeriodicUpkeepUtc = now;
-
-		var cap = DatabaseCapEnforcer.ResolveCap(this.configuration.DatabaseCacheTier);
-		DatabaseCapEnforcer.EnforceHidden(this.characterDirectory, this.echoList, cap);
-		DatabaseCapEnforcer.EnforceUnseen(
-			this.characterDirectory, this.lodestoneCache, this.echoList, cap);
-		DatabaseCapEnforcer.EnforceMatched(
-			this.characterDirectory, this.lodestoneCache, this.echoList, cap);
 	}
 
 	private static unsafe PlayerLocalData? SnapshotCharacter(

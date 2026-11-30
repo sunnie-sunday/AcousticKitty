@@ -3,44 +3,16 @@
 // SPDX-FileType: SOURCE
 // SPDX-FileContributor: Contributions by /xivg/
 
-using System;
 using AcousticKitty.Character;
-using AcousticKitty.Common;
 using Dalamud.Bindings.ImGui;
 
 namespace AcousticKitty.Windows.Tabs;
 
 internal sealed class SettingsTab(Plugin plugin)
 {
-	private static readonly DatabaseCacheTier[] CacheSizeTiers =
-		[DatabaseCacheTier.Small, DatabaseCacheTier.Medium, DatabaseCacheTier.Large];
-	private static readonly string[] CacheSizeTierNames =
-		["12,500 (Small)", "25,000 (Medium)", "50,000 (Large)"];
-
-	private int cacheSizeTierIndex =
-		Array.IndexOf(CacheSizeTiers, plugin.Configuration.DatabaseCacheTier);
-
 	public void Draw()
 	{
 		var configuration = plugin.Configuration;
-
-		ImGui.TextUnformatted("Cache size");
-		if (ImGui.Combo(
-			"##DatabaseCacheTier", ref this.cacheSizeTierIndex, CacheSizeTierNames,
-			CacheSizeTierNames.Length))
-		{
-			configuration.DatabaseCacheTier = CacheSizeTiers[this.cacheSizeTierIndex];
-			configuration.Save();
-		}
-
-		ImGui.BeginDisabled();
-		ImGui.TextWrapped(
-			"How many characters the Database tabs will cache before evicting the oldest.");
-		ImGui.EndDisabled();
-
-		ImGui.Spacing();
-		ImGui.Separator();
-		ImGui.Spacing();
 
 		ImGui.TextUnformatted("Lodestone queue mode");
 		ImGui.Spacing();

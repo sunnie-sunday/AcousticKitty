@@ -294,15 +294,6 @@ public sealed partial class CharacterDirectory : IDisposable
 			},
 			Array.Empty<KnownCharacter>());
 
-	public int CountMatched() =>
-		this.Read(
-			() => this.connection.Table<KnownCharacterRow>()
-				.Count(row =>
-					row.LookupState == (int)NearbyLookupState.Found ||
-					row.LookupState == (int)NearbyLookupState.AccessRestricted ||
-					row.LookupState == (int)NearbyLookupState.Deleted),
-			0);
-
 	public IReadOnlyList<KnownCharacter> GetMatched() =>
 		this.Read<IReadOnlyList<KnownCharacter>>(
 			() => this.connection.Table<KnownCharacterRow>()
@@ -314,12 +305,6 @@ public sealed partial class CharacterDirectory : IDisposable
 				.Select(ToKnownCharacter)
 				.ToArray(),
 			Array.Empty<KnownCharacter>());
-
-	public int CountHidden() =>
-		this.Read(
-			() => this.connection.Table<KnownCharacterRow>()
-				.Count(row => row.LookupState == (int)NearbyLookupState.NotFound),
-			0);
 
 	public bool HasHiddenWithFreeCompanyTag(
 		string freeCompanyTag, uint homeWorldId, ulong excludedContentId) =>
@@ -355,25 +340,6 @@ public sealed partial class CharacterDirectory : IDisposable
 				.Select(row => row.NameWorldKey)
 				.ToArray(),
 			Array.Empty<string>());
-
-	public void DeleteMany(IEnumerable<ulong> contentIds)
-	{
-		var ids = contentIds.Select(id => (long)id).ToList();
-		if (ids.Count == 0)
-		{
-			return;
-		}
-
-		this.Write(() => this.connection.RunInTransaction(() =>
-		{
-			foreach (var chunk in ids.Chunk(BulkQueryBatchSize))
-			{
-				var chunkIds = chunk.ToList();
-				this.connection.Table<KnownCharacterRow>().Delete(row => chunkIds.Contains(row.ContentId));
-				this.nameHistory.DeleteForContentIds(chunkIds);
-			}
-		}));
-	}
 
 	public void RecordNameHistory(ulong contentId, string name, string homeWorldName, DateTime seenUntilUtc) =>
 		this.nameHistory.RecordNameHistory(contentId, name, homeWorldName, seenUntilUtc);

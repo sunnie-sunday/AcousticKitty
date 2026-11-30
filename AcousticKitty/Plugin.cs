@@ -115,8 +115,7 @@ public sealed class Plugin : IDalamudPlugin
 			this.ProfileRefresh,
 			Log);
 		this.DatabaseOverviewService = new DatabaseOverviewService(
-			this.lodestoneCache, this.echoList, this.characterDirectory, DataManager, PlayerState,
-			this.Configuration, Log);
+			this.lodestoneCache, this.echoList, this.characterDirectory, DataManager, PlayerState, Log);
 
 		this.mainWindow = new MainWindow(this);
 

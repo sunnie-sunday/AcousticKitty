@@ -21,7 +21,6 @@ public sealed class DatabaseOverviewService(
 	CharacterDirectory characterDirectory,
 	IDataManager dataManager,
 	IPlayerState playerState,
-	Configuration configuration,
 	IPluginLog log)
 {
 	private volatile IReadOnlyList<DatabaseEntryViewModel> pinned =
@@ -197,11 +196,10 @@ public sealed class DatabaseOverviewService(
 	private void ReloadMatchedCore()
 	{
 		var stopwatch = Stopwatch.StartNew();
-		DatabaseCapEnforcer.EnforceMatched(
-			characterDirectory, lodestoneCache, echoList,
-			DatabaseCapEnforcer.ResolveCap(configuration.DatabaseCacheTier));
-
-		var candidates = DatabaseCapEnforcer.GetMatchedCandidates(characterDirectory, echoList);
+		var candidates = characterDirectory.GetMatched()
+			.Where(known =>
+				known.LodestoneId != null && !echoList.IsPinned(known.Data.ContentId, known.LodestoneId))
+			.ToArray();
 		var cacheKeys = candidates
 			.Select(known => CharacterKey.Build(known.Data.Name, known.Data.HomeWorldId))
 			.ToList();
@@ -244,11 +242,9 @@ public sealed class DatabaseOverviewService(
 	private void ReloadHiddenCore()
 	{
 		var stopwatch = Stopwatch.StartNew();
-		DatabaseCapEnforcer.EnforceHidden(
-			characterDirectory, echoList,
-			DatabaseCapEnforcer.ResolveCap(configuration.DatabaseCacheTier));
-
-		var hiddenKnown = DatabaseCapEnforcer.GetHiddenCandidates(characterDirectory, echoList);
+		var hiddenKnown = characterDirectory.GetHidden()
+			.Where(known => !echoList.IsPinned(known.Data.ContentId, known.LodestoneId))
+			.ToArray();
 		var cacheKeys = hiddenKnown
 			.Select(known => CharacterKey.Build(known.Data.Name, known.Data.HomeWorldId))
 			.ToList();
@@ -281,10 +277,6 @@ public sealed class DatabaseOverviewService(
 	private void ReloadUnseenCore()
 	{
 		var stopwatch = Stopwatch.StartNew();
-		DatabaseCapEnforcer.EnforceUnseen(
-			characterDirectory, lodestoneCache, echoList,
-			DatabaseCapEnforcer.ResolveCap(configuration.DatabaseCacheTier));
-
 		var seenNameWorldKeys = new HashSet<string>(characterDirectory.GetAllNameWorldKeys());
 		var resolvedByKey = lodestoneCache.GetAllResolved().ToDictionary(resolved => resolved.Key);
 
@@ -295,7 +287,7 @@ public sealed class DatabaseOverviewService(
 		this.unseen = UnseenCandidates
 			.Enumerate(
 				lodestoneCache.GetAllCachedProfiles(), resolvedByKey, seenNameWorldKeys, ownNameWorldKey)
-			.Where(row => !DatabaseCapEnforcer.IsPinnedUnseen(row, echoList))
+			.Where(row => !this.IsPinnedUnseen(row))
 			.Select(this.BuildUnseenEntry)
 			.OrderByDescending(item => item.Timestamp)
 			.Select(item => item.Entry)
@@ -303,6 +295,11 @@ public sealed class DatabaseOverviewService(
 		log.Verbose(
 			$"Reloaded Database Unseen tab: {this.unseen.Count} in {stopwatch.ElapsedMilliseconds} ms.");
 	}
+
+	private bool IsPinnedUnseen(UnseenRow row) =>
+		row.Resolved is { } resolved
+			? echoList.IsPinnedLodestoneId(resolved.LodestoneId)
+			: echoList.IsPinnedNameWorldKey(row.Key);
 
 	private (DatabaseEntryViewModel Entry, DateTime Timestamp) BuildUnseenEntry(UnseenRow row)
 	{
