@@ -39,7 +39,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 	private readonly Configuration configuration;
 	private readonly AvatarWorldHistoryService avatarWorldHistory;
 	private readonly GroupSearchService groupSearch;
-	private readonly FreeCompanyIdIndex freeCompanyIdIndex;
+	private readonly FreeCompanyStore freeCompanies;
 	private readonly ProfileRefresh profileRefresh;
 	private readonly IPluginLog log;
 	private readonly CancellationTokenSource disposalCts = new();
@@ -73,7 +73,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 		Configuration configuration,
 		AvatarWorldHistoryService avatarWorldHistory,
 		GroupSearchService groupSearch,
-		FreeCompanyIdIndex freeCompanyIdIndex,
+		FreeCompanyStore freeCompanies,
 		ProfileRefresh profileRefresh,
 		IPluginLog log)
 	{
@@ -89,7 +89,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 		this.configuration = configuration;
 		this.avatarWorldHistory = avatarWorldHistory;
 		this.groupSearch = groupSearch;
-		this.freeCompanyIdIndex = freeCompanyIdIndex;
+		this.freeCompanies = freeCompanies;
 		this.profileRefresh = profileRefresh;
 		this.log = log;
 
@@ -723,7 +723,8 @@ public sealed partial class NearbyCharactersService : IDisposable
 	private void RecordFreeCompanyTag(
 		KnownCharacter known, ulong? freeCompanyId, string? freeCompanyName)
 	{
-		if (this.freeCompanyIdIndex.Record(known.Data, freeCompanyId, freeCompanyName))
+		if (FreeCompanyTagSighting.From(known, freeCompanyId, this.dataManager) is { } sighting &&
+			this.freeCompanies.RecordTags([sighting])[0])
 		{
 			this.groupSearch.ForceResolveForHiddenWithTag(known, freeCompanyId, freeCompanyName);
 		}
@@ -738,7 +739,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 
 	private void TryForceResolveViaKnownFreeCompany(KnownCharacter known)
 	{
-		foreach (var (freeCompanyId, freeCompanyName) in this.freeCompanyIdIndex.GetFreeCompanies(
+		foreach (var (freeCompanyId, freeCompanyName) in this.freeCompanies.GetFreeCompanies(
 			known.Data.FreeCompanyTag, known.Data.HomeWorldId))
 		{
 			_ = this.groupSearch.ForceResolveFreeCompanyRosterAsync(freeCompanyId, freeCompanyName);

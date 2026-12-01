@@ -25,7 +25,7 @@ public sealed class GroupSearchService(
 	IDataManager dataManager,
 	IPlayerState playerState,
 	AvatarTextureCache avatarCache,
-	FreeCompanyIdIndex freeCompanyIdIndex,
+	FreeCompanyStore freeCompanies,
 	IPluginLog log) : IDisposable
 {
 	private const int MaxRosterPages = 11;
@@ -374,6 +374,9 @@ public sealed class GroupSearchService(
 			string Key, ulong LodestoneId, string Name, uint HomeWorldId, DateTime ResolvedAtUtc,
 			string? AvatarUrlHash, ulong? FreeCompanyId, string? FreeCompanyName)>(entries.Count);
 
+		var tagSightings =
+			new List<(FreeCompanyTagSighting Sighting, KnownCharacter Known, string? Name)>();
+
 		var ownNameWorldKey = playerState.IsLoaded
 			? CharacterKey.Build(playerState.CharacterName, playerState.HomeWorld.RowId)
 			: null;
@@ -444,15 +447,11 @@ public sealed class GroupSearchService(
 				cacheKey, entry.CharacterId, entry.Name, entry.HomeWorldId, DateTime.UtcNow,
 				entry.AvatarUrlHash, entry.FreeCompanyId, entry.FreeCompanyName));
 
-			if (viewModel.KnownCharacter is { } matchedCharacter)
+			if (viewModel.KnownCharacter is { } matchedCharacter &&
+				FreeCompanyTagSighting.From(matchedCharacter, entry.FreeCompanyId, dataManager)
+					is { } tagSighting)
 			{
-				if (freeCompanyIdIndex.Record(
-						matchedCharacter.Data, entry.FreeCompanyId, entry.FreeCompanyName) &&
-					kind != SocialGroupKind.FreeCompany)
-				{
-					this.ForceResolveForHiddenWithTag(
-						matchedCharacter, entry.FreeCompanyId, entry.FreeCompanyName);
-				}
+				tagSightings.Add((tagSighting, matchedCharacter, entry.FreeCompanyName));
 			}
 
 			viewModel.IsPinned = echoList.IsPinnedLodestoneId(entry.CharacterId) ||
@@ -483,6 +482,18 @@ public sealed class GroupSearchService(
 
 		lodestoneCache.SaveResolvedIds(
 			resolvedIdUpdates, freeCompanyKnown: kind != SocialGroupKind.PvpTeam);
+
+		var learned = freeCompanies.RecordTags(
+			tagSightings.Select(tagSighting => tagSighting.Sighting).ToArray());
+		for (var i = 0; i < learned.Count; i++)
+		{
+			if (learned[i] && kind != SocialGroupKind.FreeCompany)
+			{
+				this.ForceResolveForHiddenWithTag(
+					tagSightings[i].Known, tagSightings[i].Sighting.FreeCompanyId,
+					tagSightings[i].Name);
+			}
+		}
 
 		if (fromSearchTab)
 		{

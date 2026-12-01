@@ -52,7 +52,6 @@ public sealed class Plugin : IDalamudPlugin
 	private readonly LodestoneCache lodestoneCache;
 	private readonly EchoList echoList;
 	private readonly CharacterDirectory characterDirectory;
-	private readonly FreeCompanyIdIndex freeCompanyIdIndex;
 	private readonly AvatarWorldHistoryService avatarWorldHistoryService;
 	private readonly MainWindow mainWindow;
 
@@ -76,15 +75,22 @@ public sealed class Plugin : IDalamudPlugin
 			throw;
 		}
 
+		try
+		{
+			Migrations.RunConfiguration(
+				this.Configuration, PluginInterface.ConfigDirectory.FullName,
+				this.characterDirectory, this.lodestoneCache, DataManager, Log);
+		}
+		catch
+		{
+			this.characterDirectory.Dispose();
+			this.lodestoneCache.Dispose();
+			throw;
+		}
+
 		this.LodestoneClient = new LodestoneClient(Log);
 		this.echoList =
 			new EchoList(PluginInterface.AssemblyLocation.DirectoryName!, DataManager, Log);
-
-		Migrations.RunConfiguration(
-			this.Configuration, PluginInterface.ConfigDirectory.FullName, Log);
-
-		this.freeCompanyIdIndex =
-			new FreeCompanyIdIndex(this.characterDirectory, this.lodestoneCache, DataManager);
 		this.avatarWorldHistoryService = new AvatarWorldHistoryService(
 			this.LodestoneClient, this.characterDirectory, DataManager, Log);
 		this.ProfileRefresh = new ProfileRefresh(
@@ -105,7 +111,7 @@ public sealed class Plugin : IDalamudPlugin
 			DataManager,
 			PlayerState,
 			this.AvatarTextureCache,
-			this.freeCompanyIdIndex,
+			this.lodestoneCache.FreeCompanies,
 			Log);
 		this.NearbyCharactersService = new NearbyCharactersService(
 			PlayerState,
@@ -120,7 +126,7 @@ public sealed class Plugin : IDalamudPlugin
 			this.Configuration,
 			this.avatarWorldHistoryService,
 			this.GroupSearchService,
-			this.freeCompanyIdIndex,
+			this.lodestoneCache.FreeCompanies,
 			this.ProfileRefresh,
 			Log);
 		this.DatabaseOverviewService = new DatabaseOverviewService(

@@ -9,6 +9,9 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
+using AcousticKitty.Character;
+using AcousticKitty.Lodestone;
 using Dalamud.Plugin.Services;
 using SQLite;
 
@@ -18,8 +21,6 @@ internal sealed record StoreMigrationStep(string Description, Action<SQLiteConne
 
 internal static class Migrations
 {
-	public const int ConfigurationVersion = 3;
-
 	private const string LegacyEchoStoreFileName = "verification-queue.db3";
 
 	public static readonly StoreMigrationStep[] CharacterCacheSteps =
@@ -27,7 +28,10 @@ internal static class Migrations
 		new("compact rows and FirstSeenAt", Migrations.CompactCharacterCache),
 	];
 
-	public static readonly StoreMigrationStep[] LodestoneCacheSteps = [];
+	public static readonly StoreMigrationStep[] LodestoneCacheSteps =
+	[
+		new("free company tables", Migrations.CreateFreeCompanyTables),
+	];
 
 	private static readonly string[] SqliteSidecarSuffixes = ["", "-wal", "-shm", "-journal"];
 
@@ -217,40 +221,199 @@ internal static class Migrations
 
 	#endregion
 
+	#region lodestone-cache.db3
+
+	private static void CreateFreeCompanyTables(SQLiteConnection connection)
+	{
+		connection.Execute(
+			"CREATE TABLE \"FreeCompanies\" (" +
+			"\"FreeCompanyId\" integer primary key not null, \"Name\" varchar)");
+		connection.Execute(
+			"CREATE TABLE \"FreeCompanyTags\" (" +
+			"\"Id\" integer primary key autoincrement not null, \"Tag\" varchar, " +
+			"\"WorldId\" integer, \"FreeCompanyId\" integer, \"LastSeenAt\" integer)");
+
+		var newest = new Dictionary<long, (DateTime SeenUtc, string Name)>();
+		void Offer(long freeCompanyId, string? name, string? seenUtcText)
+		{
+			var seenUtc = DateTimeOffset.TryParse(
+				seenUtcText, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind,
+				out var parsed)
+				? parsed.UtcDateTime
+				: DateTime.MinValue;
+			if (!string.IsNullOrEmpty(name) &&
+				(!newest.TryGetValue(freeCompanyId, out var current) || current.SeenUtc <= seenUtc))
+			{
+				newest[freeCompanyId] = (seenUtc, name);
+			}
+		}
+
+		var resolvedColumns = connection.GetTableInfo("ResolvedCharacters")
+			.Select(column => column.Name).ToHashSet();
+		if (resolvedColumns.IsSupersetOf(["FreeCompanyId", "FreeCompanyName", "ResolvedAtUtc"]))
+		{
+			foreach (var row in connection.Query<LegacyResolvedFreeCompany>(
+				"SELECT FreeCompanyId, FreeCompanyName, ResolvedAtUtc FROM ResolvedCharacters " +
+				"WHERE FreeCompanyId IS NOT NULL"))
+			{
+				Offer(row.FreeCompanyId, row.FreeCompanyName, row.ResolvedAtUtc);
+			}
+		}
+
+		if (connection.GetTableInfo("CachedProfiles").Count > 0)
+		{
+			foreach (var row in connection.Query<LegacyCachedProfile>(
+				"SELECT ProfileJson, FetchedAtUtc FROM CachedProfiles"))
+			{
+				if (Migrations.ReadProfileFreeCompany(row.ProfileJson) is { } freeCompany)
+				{
+					Offer((long)freeCompany.Id, freeCompany.Name, row.FetchedAtUtc);
+				}
+			}
+		}
+
+		foreach (var (freeCompanyId, (_, name)) in newest)
+		{
+			connection.Execute(
+				"INSERT INTO FreeCompanies (FreeCompanyId, Name) VALUES (?, ?)",
+				freeCompanyId, name);
+		}
+	}
+
+	private static (ulong Id, string? Name)? ReadProfileFreeCompany(string? profileJson)
+	{
+		try
+		{
+			using var document = JsonDocument.Parse(profileJson ?? "null");
+			return document.RootElement.ValueKind == JsonValueKind.Object &&
+				document.RootElement.TryGetProperty("FreeCompanyId", out var id) &&
+				id.ValueKind == JsonValueKind.Number && id.TryGetUInt64(out var freeCompanyId)
+					? (freeCompanyId,
+						document.RootElement.TryGetProperty("FreeCompanyName", out var name) &&
+						name.ValueKind == JsonValueKind.String
+							? name.GetString()
+							: null)
+					: null;
+		}
+		catch (JsonException)
+		{
+			return null;
+		}
+	}
+
+	private sealed class LegacyResolvedFreeCompany
+	{
+		public long FreeCompanyId { get; set; }
+		public string? FreeCompanyName { get; set; }
+		public string? ResolvedAtUtc { get; set; }
+	}
+
+	private sealed class LegacyCachedProfile
+	{
+		public string? ProfileJson { get; set; }
+		public string? FetchedAtUtc { get; set; }
+	}
+
+	#endregion
+
 	#region Configuration
 
 	public static void RunConfiguration(
-		Configuration configuration, string pluginConfigDirectory, IPluginLog log)
+		Configuration configuration, string pluginConfigDirectory,
+		CharacterDirectory characterDirectory, LodestoneCache lodestoneCache,
+		IDataManager dataManager, IPluginLog log)
 	{
-		if (configuration.Version >= Migrations.ConfigurationVersion)
-		{
-			return;
-		}
+		(int Version, string Description, Func<string?> Apply)[] steps =
+		[
+			(3, "remove the legacy Echo store",
+				() => Migrations.DeleteLegacyEchoStore(pluginConfigDirectory, log)),
+			(4, "free company tags",
+				() => Migrations.SeedFreeCompanyTags(
+					characterDirectory, lodestoneCache, dataManager)),
+		];
 
-		if (configuration.Version < 3)
+		foreach (var step in steps.Where(step => step.Version > configuration.Version))
 		{
-			Migrations.DeleteLegacyEchoStore(pluginConfigDirectory, log);
-		}
+			var stopwatch = Stopwatch.StartNew();
+			string? detail;
+			try
+			{
+				detail = step.Apply();
+			}
+			catch (Exception ex)
+			{
+				log.Error(ex,
+					$"Configuration: migration to version {step.Version} ({step.Description}) " +
+					$"failed. The configuration stays at version {configuration.Version}.");
+				throw;
+			}
 
-		configuration.Version = Migrations.ConfigurationVersion;
-		configuration.Save();
+			configuration.Version = step.Version;
+			configuration.Save();
+			log.Information(
+				$"Configuration: migrated to version {step.Version} ({step.Description}) in " +
+				$"{stopwatch.ElapsedMilliseconds} ms" +
+				(detail == null ? "." : $": {detail}."));
+		}
 	}
 
-	private static void DeleteLegacyEchoStore(string pluginConfigDirectory, IPluginLog log)
+	private static string DeleteLegacyEchoStore(string pluginConfigDirectory, IPluginLog log)
 	{
-		log.Information($"Migration v3: deleting the legacy {LegacyEchoStoreFileName}.");
+		var deleted = 0;
 		foreach (var suffix in SqliteSidecarSuffixes)
 		{
 			var path = Path.Combine(pluginConfigDirectory, LegacyEchoStoreFileName + suffix);
 			try
 			{
-				File.Delete(path);
+				if (File.Exists(path))
+				{
+					File.Delete(path);
+					deleted++;
+				}
 			}
 			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
 			{
-				log.Warning($"Migration v3: couldn't delete '{path}': {ex.Message}");
+				log.Warning($"Configuration: couldn't delete '{path}': {ex.Message}");
 			}
 		}
+
+		return $"{deleted} {LegacyEchoStoreFileName} file(s) deleted";
+	}
+
+	private static string SeedFreeCompanyTags(
+		CharacterDirectory characterDirectory, LodestoneCache lodestoneCache,
+		IDataManager dataManager)
+	{
+		var tagged = characterDirectory.GetAllWithFreeCompanyTag();
+		var keys = tagged
+			.Select(known => CharacterKey.Build(known.Data.Name, known.Data.HomeWorldId))
+			.ToArray();
+		var resolvedByKey = lodestoneCache.GetResolvedForKeys(keys)
+			.ToDictionary(entry => entry.Key);
+		var profilesByKey = lodestoneCache.GetCachedProfilesForKeys(keys)
+			.ToDictionary(entry => entry.Key);
+
+		var sightings = new List<FreeCompanyTagSighting>();
+		foreach (var known in tagged)
+		{
+			var key = CharacterKey.Build(known.Data.Name, known.Data.HomeWorldId);
+			if (resolvedByKey.TryGetValue(key, out var resolved) &&
+				FreeCompanyTagSighting.From(
+					known, resolved.FreeCompanyId, dataManager) is { } fromRow)
+			{
+				sightings.Add(fromRow);
+			}
+
+			if (profilesByKey.TryGetValue(key, out var cached) &&
+				FreeCompanyTagSighting.From(
+					known, cached.Profile.Value.FreeCompanyId, dataManager) is { } fromProfile)
+			{
+				sightings.Add(fromProfile);
+			}
+		}
+
+		var learned = lodestoneCache.FreeCompanies.RecordTags(sightings).Count(isNew => isNew);
+		return $"{learned} tag(s) learned from {tagged.Count} tagged character(s)";
 	}
 
 	#endregion

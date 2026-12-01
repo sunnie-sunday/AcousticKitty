@@ -36,8 +36,11 @@ public sealed partial class LodestoneCache : IDisposable
 		this.connection.CreateTable<ResolvedCharacterRow>();
 		this.connection.CreateTable<CachedProfileRow>();
 		this.connection.CreateTable<PinnedProfileRow>();
+		this.FreeCompanies = new FreeCompanyStore(this.connection, this.gate, () => this.disposed);
 		DatabaseVacuum.RunInBackground(this.connection, this.gate, () => this.disposed);
 	}
+
+	public FreeCompanyStore FreeCompanies { get; }
 
 	public ulong? TryGetResolvedId(string key) =>
 		this.Read<ulong?>(
@@ -95,9 +98,9 @@ public sealed partial class LodestoneCache : IDisposable
 		ulong? freeCompanyId = null,
 		string? freeCompanyName = null,
 		bool freeCompanyKnown = false) =>
-		this.Write(() => this.UpsertResolvedRow(
+		this.Write(() => this.connection.RunInTransaction(() => this.UpsertResolvedRow(
 			key, lodestoneId, name, homeWorldId, resolvedAtUtc, avatarUrlHash, freeCompanyId,
-			freeCompanyName, freeCompanyKnown));
+			freeCompanyName, freeCompanyKnown)));
 
 	public void SaveResolvedIds(
 		IReadOnlyList<(
@@ -133,6 +136,7 @@ public sealed partial class LodestoneCache : IDisposable
 		string? freeCompanyName,
 		bool freeCompanyKnown)
 	{
+		this.FreeCompanies.SaveFreeCompany(freeCompanyId, freeCompanyName);
 		var existing = this.connection.Find<ResolvedCharacterRow>(key);
 		var row = existing ?? new ResolvedCharacterRow { Key = key };
 		row.LodestoneId = (long)lodestoneId;
@@ -252,11 +256,16 @@ public sealed partial class LodestoneCache : IDisposable
 					return false;
 				}
 
-				this.connection.InsertOrReplace(new CachedProfileRow
+				this.connection.RunInTransaction(() =>
 				{
-					Key = key,
-					ProfileJson = JsonSerializer.Serialize(profile),
-					FetchedAtUtc = UtcTimestamp.Format(fetchedAtUtc),
+					this.connection.InsertOrReplace(new CachedProfileRow
+					{
+						Key = key,
+						ProfileJson = JsonSerializer.Serialize(profile),
+						FetchedAtUtc = UtcTimestamp.Format(fetchedAtUtc),
+					});
+					this.FreeCompanies.SaveFreeCompany(
+						profile.FreeCompanyId, profile.FreeCompanyName);
 				});
 				return true;
 			},
