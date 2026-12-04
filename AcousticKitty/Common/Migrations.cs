@@ -316,8 +316,9 @@ internal static class Migrations
 	{
 		connection.Execute(
 			"CREATE TABLE \"LodestoneNames\" (" +
-			"\"Id\" integer primary key autoincrement not null, \"LodestoneId\" integer, " +
-			"\"Name\" varchar collate NOCASE, \"HomeWorldId\" integer, \"SeenUntil\" integer)");
+			"\"LodestoneId\" integer not null, \"Name\" varchar collate NOCASE not null, " +
+			"\"HomeWorldId\" integer not null, \"SeenUntil\" integer not null, " +
+			"primary key (\"LodestoneId\", \"Name\", \"HomeWorldId\")) WITHOUT ROWID");
 		const string createCharacters =
 			"CREATE TABLE \"ResolvedCharacters\" (" +
 			"\"LodestoneId\" integer primary key not null, \"Name\" varchar collate NOCASE, " +

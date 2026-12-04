@@ -42,7 +42,11 @@ public sealed partial class LodestoneCache : IDisposable
 		this.connection =
 			Migrations.OpenStore(databasePath, Migrations.LodestoneCacheSteps, log);
 		this.connection.CreateTable<ResolvedCharacterRow>();
-		this.connection.CreateTable<LodestoneNameRow>();
+		this.connection.Execute(
+			"CREATE TABLE IF NOT EXISTS \"LodestoneNames\" (" +
+			"\"LodestoneId\" integer not null, \"Name\" varchar collate NOCASE not null, " +
+			"\"HomeWorldId\" integer not null, \"SeenUntil\" integer not null, " +
+			"primary key (\"LodestoneId\", \"Name\", \"HomeWorldId\")) WITHOUT ROWID");
 		this.connection.CreateTable<PinnedProfileRow>();
 		this.connection.Execute(
 			"CREATE INDEX IF NOT EXISTS ResolvedCharacters_LastName " +
@@ -389,28 +393,6 @@ public sealed partial class LodestoneCache : IDisposable
 		public byte[]? AvatarUrlHash { get; set; }
 
 		public long? FcN { get; set; }
-	}
-
-	[Table("LodestoneNames")]
-	private sealed class LodestoneNameRow
-	{
-		private const string PairIndex = "LodestoneNames_LodestoneId_Name_HomeWorldId";
-
-		[PrimaryKey]
-		[AutoIncrement]
-		public long Id { get; set; }
-
-		[Unique(Name = PairIndex, Order = 1)]
-		public long LodestoneId { get; set; }
-
-		[Collation("NOCASE")]
-		[Unique(Name = PairIndex, Order = 2)]
-		public string Name { get; set; } = string.Empty;
-
-		[Unique(Name = PairIndex, Order = 3)]
-		public long HomeWorldId { get; set; }
-
-		public long SeenUntil { get; set; }
 	}
 
 	[Table("PinnedProfiles")]
