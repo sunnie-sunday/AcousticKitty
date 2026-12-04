@@ -21,10 +21,13 @@ public sealed partial class CharacterDirectory : IDisposable
 
 	internal static readonly TimeSpan ReuseHoldDuration = TimeSpan.FromHours(72);
 
-	private static readonly TimeSpan RecheckCooldown = TimeSpan.FromDays(7);
+	internal static readonly TimeSpan RecheckCooldown = TimeSpan.FromDays(7);
 
 	private static readonly string QueueIndexFilter =
 		$"LookupState = {(int)NearbyLookupState.Pending}";
+
+	private static readonly string HiddenIndexFilter =
+		$"LookupState = {(int)NearbyLookupState.NotFound}";
 
 	private static readonly string PendingQuery =
 		"SELECT * FROM KnownCharacters INDEXED BY KnownCharacters_Queue " +
@@ -284,11 +287,11 @@ public sealed partial class CharacterDirectory : IDisposable
 	public bool HasHiddenWithFreeCompanyTag(
 		string freeCompanyTag, uint homeWorldId, ulong excludedContentId) =>
 		this.Read(
-			() => this.connection.Table<KnownCharacterRow>()
-				.Where(row => row.LookupState == (int)NearbyLookupState.NotFound &&
-					row.FreeCompanyTag == freeCompanyTag && row.HomeWorldId == homeWorldId &&
-					row.ContentId != (long)excludedContentId)
-				.Count() > 0,
+			() => this.connection.QueryScalars<long>(
+				"SELECT ContentId FROM KnownCharacters INDEXED BY KnownCharacters_HiddenTag " +
+				$"WHERE {CharacterDirectory.HiddenIndexFilter} " +
+				"AND FreeCompanyTag = ? AND HomeWorldId = ? AND ContentId != ? LIMIT 1",
+				freeCompanyTag, (long)homeWorldId, (long)excludedContentId).Count > 0,
 			false);
 
 	public IReadOnlyList<KnownCharacter> GetHidden() =>
@@ -428,6 +431,10 @@ public sealed partial class CharacterDirectory : IDisposable
 			"CREATE INDEX IF NOT EXISTS KnownCharacters_Queue " +
 			"ON KnownCharacters (DueAt, FirstSeenAt) " +
 			$"WHERE {CharacterDirectory.QueueIndexFilter}");
+		connection.Execute(
+			"CREATE INDEX IF NOT EXISTS KnownCharacters_HiddenTag " +
+			"ON KnownCharacters (FreeCompanyTag, HomeWorldId) " +
+			$"WHERE {CharacterDirectory.HiddenIndexFilter}");
 		connection.Execute(
 			"CREATE INDEX IF NOT EXISTS KnownCharacters_LastName " +
 			"ON KnownCharacters (substr(Name, instr(Name, ' ') + 1) COLLATE NOCASE)");

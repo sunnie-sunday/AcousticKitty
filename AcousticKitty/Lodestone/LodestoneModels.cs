@@ -72,7 +72,11 @@ public enum GroupSearchMode
 public sealed record GroupSearchResult(
 	string Id, string Name, uint? WorldId, uint DataCenterId, IReadOnlyList<string> IconUrls);
 
-public sealed record GroupRoster(string? FreeCompanyName, IReadOnlyList<MemberListEntry> Members);
+public sealed record GroupRoster(
+	string? FreeCompanyName,
+	IReadOnlyList<MemberListEntry> Members,
+	int PageCount,
+	bool IsComplete);
 
 public sealed record CachedProfileEntry(
 	string Key, Lazy<LodestoneProfile> Profile, DateTime FetchedAtUtc);

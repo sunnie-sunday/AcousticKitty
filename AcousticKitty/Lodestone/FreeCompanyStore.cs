@@ -65,26 +65,58 @@ public sealed class FreeCompanyStore
 			return Array.Empty<(ulong, string)>();
 		}
 
-		long world = worldId;
 		return this.Read<IReadOnlyList<(ulong, string)>>(
-			() =>
-			{
-				var result = new List<(ulong, string)>();
-				foreach (var tag in this.connection.Table<FreeCompanyTagRow>()
-					.Where(row => row.Tag == freeCompanyTag && row.WorldId == world)
-					.OrderByDescending(row => row.LastSeenAt)
-					.ThenByDescending(row => row.Id)
-					.ToList())
-				{
-					if (this.connection.Find<FreeCompanyRow>(tag.FreeCompanyId) is { } freeCompany)
-					{
-						result.Add(((ulong)tag.FreeCompanyId, freeCompany.Name));
-					}
-				}
-
-				return result;
-			},
+			() => this.connection
+				.Query<FreeCompanyRow>(
+					"SELECT f.FreeCompanyId, f.Name FROM FreeCompanyTags t " +
+					"JOIN FreeCompanies f ON f.FreeCompanyId = t.FreeCompanyId " +
+					"WHERE t.Tag = ? AND t.WorldId = ? AND f.DisbandedAt IS NULL " +
+					"ORDER BY t.LastSeenAt DESC, t.Id DESC",
+					freeCompanyTag, (long)worldId)
+				.Select(row => ((ulong)row.FreeCompanyId, row.Name))
+				.ToArray(),
 			Array.Empty<(ulong, string)>());
+	}
+
+	public bool IsRosterFetchDue(ulong freeCompanyId, DateTime nowUtc) =>
+		this.Read(
+			() => this.connection.Find<FreeCompanyRow>((long)freeCompanyId) is not { } row ||
+				(row.DisbandedAt == null && (row.LastRosterFetchedAt is not { } fetchedAt ||
+					UtcTimestamp.FromStored(fetchedAt) + CharacterDirectory.RecheckCooldown <=
+						nowUtc)),
+			false);
+
+	public void RecordRosterFetched(ulong freeCompanyId, string? name, DateTime startedUtc) =>
+		this.Write(() =>
+		{
+			this.SaveFreeCompany(freeCompanyId, name);
+			if (this.connection.Find<FreeCompanyRow>((long)freeCompanyId) is not { } row)
+			{
+				return;
+			}
+
+			var startedAt = UtcTimestamp.ToStored(startedUtc);
+			if (row.LastRosterFetchedAt is not { } fetchedAt || fetchedAt < startedAt)
+			{
+				row.LastRosterFetchedAt = startedAt;
+				this.connection.Update(row);
+			}
+		});
+
+	public bool MarkDisbanded(ulong freeCompanyId, DateTime nowUtc)
+	{
+		var marked = false;
+		this.Write(() =>
+		{
+			if (this.connection.Find<FreeCompanyRow>((long)freeCompanyId) is
+				{ DisbandedAt: null } row)
+			{
+				row.DisbandedAt = UtcTimestamp.ToStored(nowUtc);
+				this.connection.Update(row);
+				marked = true;
+			}
+		});
+		return marked;
 	}
 
 	internal void SaveFreeCompany(ulong? freeCompanyId, string? name)
@@ -99,9 +131,10 @@ public sealed class FreeCompanyStore
 		{
 			this.connection.Insert(new FreeCompanyRow { FreeCompanyId = (long)id, Name = name });
 		}
-		else if (existing.Name != name)
+		else if (existing.Name != name || existing.DisbandedAt != null)
 		{
 			existing.Name = name;
+			existing.DisbandedAt = null;
 			this.connection.Update(existing);
 		}
 	}
@@ -118,10 +151,9 @@ public sealed class FreeCompanyStore
 		long worldId = sighting.WorldId;
 		var freeCompanyId = (long)sighting.FreeCompanyId;
 		var seenAt = UtcTimestamp.ToStored(sighting.SeenUtc);
-		var existing = this.connection.Table<FreeCompanyTagRow>()
-			.Where(row => row.Tag == tag && row.WorldId == worldId &&
-				row.FreeCompanyId == freeCompanyId)
-			.FirstOrDefault();
+		var existing = this.connection.Query<FreeCompanyTagRow>(
+			"SELECT * FROM FreeCompanyTags WHERE Tag = ? AND WorldId = ? AND FreeCompanyId = ?",
+			tag, worldId, freeCompanyId).FirstOrDefault();
 		if (existing == null)
 		{
 			this.connection.Insert(new FreeCompanyTagRow
@@ -171,6 +203,9 @@ public sealed class FreeCompanyStore
 		public long FreeCompanyId { get; set; }
 
 		public string Name { get; set; } = string.Empty;
+
+		public long? LastRosterFetchedAt { get; set; }
+		public long? DisbandedAt { get; set; }
 	}
 
 	[Table("FreeCompanyTags")]

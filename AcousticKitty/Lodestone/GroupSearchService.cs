@@ -111,13 +111,23 @@ public sealed class GroupSearchService(
 		}
 
 		var knownFreeCompanyId = GroupSearchService.ParseFreeCompanyId(kind, groupId);
+		if (knownFreeCompanyId is { } skippedId &&
+			!freeCompanies.IsRosterFetchDue(skippedId, DateTime.UtcNow))
+		{
+			log.Information(
+				$"{kind.DisplayName()} {groupName} ({groupId}) skipped: its roster was fetched " +
+				"in the last 7 days, or it was disbanded.");
+			return;
+		}
+
 		var fetch = this.TrackRosterFetch(kind, groupId, groupName);
 		try
 		{
 			await this.forceResolveGate.WaitAsync(cancellationToken).ConfigureAwait(false);
 			try
 			{
-				await client
+				var startedUtc = DateTime.UtcNow;
+				var roster = await client
 					.GetGroupRosterAsync(
 						kind, groupId, MaxRosterPages, dataManager,
 						(pageEntries, resolvedFreeCompanyName) => this.ResolveEntries(
@@ -127,6 +137,7 @@ public sealed class GroupSearchService(
 						highPriority: false,
 						cancellationToken)
 					.ConfigureAwait(false);
+				this.RecordRosterFetched(kind, groupId, knownFreeCompanyId, roster, startedUtc);
 			}
 			finally
 			{
@@ -138,8 +149,7 @@ public sealed class GroupSearchService(
 		}
 		catch (LodestoneNotFoundException)
 		{
-			log.Information(
-				$"{kind.DisplayName()} {groupName} ({groupId}) skipped after disbanding.");
+			this.MarkDisbanded(kind, groupId, groupName, knownFreeCompanyId);
 		}
 		catch (LodestoneUnavailableException ex)
 		{
@@ -280,7 +290,8 @@ public sealed class GroupSearchService(
 
 		try
 		{
-			await client
+			var startedUtc = DateTime.UtcNow;
+			var roster = await client
 				.GetGroupRosterAsync(
 					kind, groupId, MaxRosterPages, dataManager,
 					(pageEntries, freeCompanyName) =>
@@ -298,6 +309,12 @@ public sealed class GroupSearchService(
 					highPriority: true,
 					cancellationToken)
 				.ConfigureAwait(false);
+			this.RecordRosterFetched(kind, groupId, knownFreeCompanyId, roster, startedUtc);
+		}
+		catch (LodestoneNotFoundException)
+		{
+			this.MarkDisbanded(kind, groupId, knownGroupName ?? groupId, knownFreeCompanyId);
+			throw;
 		}
 		finally
 		{
@@ -305,6 +322,34 @@ public sealed class GroupSearchService(
 		}
 
 		this.state = this.members.Count == 0 ? GroupSearchState.NoMembers : GroupSearchState.Ready;
+	}
+
+	private void RecordRosterFetched(
+		SocialGroupKind kind, string groupId, ulong? freeCompanyId, GroupRoster roster,
+		DateTime startedUtc)
+	{
+		if (!roster.IsComplete)
+		{
+			var name = roster.FreeCompanyName ?? groupId;
+			log.Information(
+				$"{kind.DisplayName()} {name} ({groupId}) roster cut at {MaxRosterPages} of its " +
+				$"{roster.PageCount} pages.");
+			return;
+		}
+
+		if (freeCompanyId is { } id)
+		{
+			freeCompanies.RecordRosterFetched(id, roster.FreeCompanyName, startedUtc);
+		}
+	}
+
+	private void MarkDisbanded(
+		SocialGroupKind kind, string groupId, string groupName, ulong? freeCompanyId)
+	{
+		var marked = freeCompanyId is { } id && freeCompanies.MarkDisbanded(id, DateTime.UtcNow);
+		log.Information(
+			$"{kind.DisplayName()} {groupName} ({groupId}) wasn't found on the Lodestone" +
+			(marked ? "; marked disbanded." : "."));
 	}
 
 	private static ulong? ParseFreeCompanyId(SocialGroupKind kind, string groupId) =>

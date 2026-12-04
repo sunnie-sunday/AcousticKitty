@@ -162,7 +162,8 @@ public sealed class LodestoneClient(IPluginLog log)
 		var members = new List<MemberListEntry>(firstPageMembers);
 		onPageFetched(firstPageMembers, freeCompanyName);
 
-		var totalPages = Math.Min(LodestoneParser.ParsePageCount(firstPageHtml), maxPages);
+		var pageCount = LodestoneParser.ParsePageCount(firstPageHtml);
+		var totalPages = Math.Min(pageCount, maxPages);
 		for (var page = 2; page <= totalPages; page++)
 		{
 			var html = await this
@@ -173,7 +174,7 @@ public sealed class LodestoneClient(IPluginLog log)
 			onPageFetched(pageMembers, freeCompanyName);
 		}
 
-		return new GroupRoster(freeCompanyName, members);
+		return new GroupRoster(freeCompanyName, members, pageCount, pageCount <= maxPages);
 	}
 
 	private Task<string> GetGroupMemberPageHtmlAsync(
