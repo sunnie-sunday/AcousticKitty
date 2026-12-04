@@ -6,6 +6,7 @@
 using AcousticKitty.Character;
 using AcousticKitty.Common;
 using AcousticKitty.Lodestone;
+using AcousticKitty.Migrations;
 using AcousticKitty.Echo;
 using AcousticKitty.Windows;
 using Dalamud.Game.Command;
@@ -77,7 +78,7 @@ public sealed class Plugin : IDalamudPlugin
 
 		try
 		{
-			Migrations.RunConfiguration(
+			MigrationRunner.RunConfiguration(
 				this.Configuration, PluginInterface.ConfigDirectory.FullName,
 				this.characterDirectory, this.lodestoneCache, DataManager, Log);
 		}

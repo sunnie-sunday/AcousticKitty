@@ -10,6 +10,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using AcousticKitty.Common;
+using AcousticKitty.Migrations;
 using Dalamud.Plugin.Services;
 using SQLite;
 
@@ -40,7 +41,7 @@ public sealed partial class LodestoneCache : IDisposable
 		var databasePath = Path.Combine(pluginConfigDirectory, "lodestone-cache.db3");
 
 		this.connection =
-			Migrations.OpenStore(databasePath, Migrations.LodestoneCacheSteps, log);
+			MigrationRunner.OpenStore(databasePath, MigrationRunner.LodestoneCacheMigrations, log);
 		this.connection.CreateTable<ResolvedCharacterRow>();
 		this.connection.Execute(
 			"CREATE TABLE IF NOT EXISTS \"LodestoneNames\" (" +

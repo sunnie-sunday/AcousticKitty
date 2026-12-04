@@ -9,6 +9,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using AcousticKitty.Common;
+using AcousticKitty.Migrations;
 using Dalamud.Plugin.Services;
 using SQLite;
 
@@ -52,7 +53,7 @@ public sealed partial class CharacterDirectory : IDisposable
 		var databasePath = Path.Combine(pluginConfigDirectory, "character-cache.db3");
 
 		this.connection =
-			Migrations.OpenStore(databasePath, Migrations.CharacterCacheSteps, log);
+			MigrationRunner.OpenStore(databasePath, MigrationRunner.CharacterCacheMigrations, log);
 		this.connection.CreateTable<KnownCharacterRow>();
 		CharacterDirectory.CreateQueryIndexes(this.connection);
 		this.nameHistory = new NameHistoryStore(this.connection, this.gate, () => this.disposed);
