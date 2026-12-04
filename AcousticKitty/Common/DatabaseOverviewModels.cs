@@ -11,7 +11,7 @@ using AcousticKitty.Lodestone;
 namespace AcousticKitty.Common;
 
 public sealed record DatabaseEntryViewModel(
-	string CacheKey,
+	string RowKey,
 	string Name,
 	string World,
 	bool IsPinned,
@@ -22,5 +22,4 @@ public sealed record DatabaseEntryViewModel(
 	string? AvatarUrlHash = null,
 	string? DataCenter = null,
 	IReadOnlyList<NameHistoryEntry>? NameHistory = null,
-	bool IsConflicted = false,
-	string? AvatarWorld = null);
+	bool IsConflicted = false);

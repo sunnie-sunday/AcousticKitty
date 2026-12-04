@@ -308,7 +308,8 @@ public sealed partial class NearbyCharactersService : IDisposable
 			return;
 		}
 
-		if (known.Data.Name == data.Name && known.Data.HomeWorldId == data.HomeWorldId)
+		if (string.Equals(known.Data.Name, data.Name, StringComparison.OrdinalIgnoreCase) &&
+			known.Data.HomeWorldId == data.HomeWorldId)
 		{
 			return;
 		}
@@ -321,20 +322,11 @@ public sealed partial class NearbyCharactersService : IDisposable
 
 	private void HandleNameReuseIfDetected(PlayerLocalData data, DateTime seenUtc)
 	{
-		var nameWorldKey = CharacterKey.Build(data.Name, data.HomeWorldId);
 		var priorHolder = this.characterDirectory.TryGetActiveHolder(
 			data.Name, data.HomeWorldId, data.ContentId);
 		if (priorHolder == null || priorHolder.LastSeenUtc > seenUtc)
 		{
 			return;
-		}
-
-		if (priorHolder.LodestoneId is { } priorLodestoneId &&
-			this.echoList.IsPinned(priorHolder.Data.ContentId, priorLodestoneId))
-		{
-			this.lodestoneCache.SavePinnedProfileSnapshot(
-				priorLodestoneId, nameWorldKey,
-				priorHolder.LookupState == NearbyLookupState.AccessRestricted);
 		}
 
 		this.characterDirectory.SetLookupResult(
@@ -401,19 +393,13 @@ public sealed partial class NearbyCharactersService : IDisposable
 	private NearbyMemberViewModel BuildViewModel(
 		KnownCharacter known, IReadOnlyList<NameHistoryEntry>? nameHistory)
 	{
-		var cacheKey = CharacterKey.Build(known.Data.Name, known.Data.HomeWorldId);
 		var isPinned = this.echoList.IsPinned(known.Data.ContentId, known.LodestoneId);
-
-		LodestoneProfile? profile = null;
-		DateTime? profileAsOfUtc = null;
-		string? avatarUrlHash = null;
-
-		if (known.LodestoneId != null)
-		{
-			(profile, profileAsOfUtc) = this.lodestoneCache.ResolveProfileOrPartial(
-				cacheKey, known.LookupState == NearbyLookupState.AccessRestricted);
-			avatarUrlHash = profile?.AvatarUrlHash ?? this.lodestoneCache.TryGetResolvedAvatarUrlHash(cacheKey);
-		}
+		var entry = known.LodestoneId is { } lodestoneId
+			? this.lodestoneCache.TryGetById(lodestoneId)
+			: null;
+		var profile = entry?.ToProfile(known.LookupState == NearbyLookupState.AccessRestricted);
+		var profileAsOfUtc = entry?.ProfileFetchedAtUtc;
+		var avatarUrlHash = entry?.AvatarUrlHash;
 
 		var worldName = GameDataResolver.ResolveWorldName(this.dataManager, known.Data.HomeWorldId);
 		var dataCenterName =
@@ -478,7 +464,6 @@ public sealed partial class NearbyCharactersService : IDisposable
 		var contentId = known.Data.ContentId;
 		this.activeContentIdOrZero = contentId;
 		var worldName = GameDataResolver.ResolveWorldName(this.dataManager, known.Data.HomeWorldId);
-		var cacheKey = CharacterKey.Build(known.Data.Name, known.Data.HomeWorldId);
 		var overrideLodestoneId = known.OverrideLodestoneId ?? (known.LodestoneId == null
 			? this.echoList.TryGetByContentId(contentId)?.LodestoneId
 			: null);
@@ -509,8 +494,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 
 				if (profile != null &&
 					this.echoList.TryGetByContentId(contentId)?.LodestoneId != overrideId &&
-					(profile.Name != known.Data.Name ||
-						profile.HomeWorldId != known.Data.HomeWorldId))
+					!NearbyCharactersService.SameNameWorld(profile, known.Data))
 				{
 					this.MarkHidden(known);
 					return;
@@ -538,10 +522,10 @@ public sealed partial class NearbyCharactersService : IDisposable
 
 				lodestoneId = existingId;
 			}
-			else if (this.lodestoneCache.TryGetResolvedId(cacheKey) is { } cachedId)
+			else if (this.FindUnheldCachedId(known) is { } cachedId)
 			{
 				(lodestoneId, profile, isPrivate) = await this
-					.VerifyCachedIdAsync(cachedId, known, cacheKey, cancellationToken)
+					.VerifyCachedIdAsync(cachedId, known, cancellationToken)
 					.ConfigureAwait(false);
 			}
 
@@ -559,13 +543,11 @@ public sealed partial class NearbyCharactersService : IDisposable
 				lodestoneId = searchEntry.CharacterId;
 			}
 
-			if (this.echoList.TryGetByContentId(contentId)?.LodestoneId == lodestoneId)
-			{
-				this.characterDirectory.ReleaseLodestoneId(
-					lodestoneId.Value, contentId, DateTime.UtcNow);
-			}
-			else if (this.characterDirectory.HoldIfLodestoneIdTaken(
-				contentId, lodestoneId.Value, DateTime.UtcNow))
+			var isPinRow = this.echoList.TryGetByContentId(contentId)?.LodestoneId == lodestoneId;
+			if (!this.characterDirectory.ClaimLodestoneId(
+				contentId, lodestoneId.Value,
+				isPrivate ? NearbyLookupState.AccessRestricted : NearbyLookupState.Found,
+				releaseOthers: isPinRow, DateTime.UtcNow))
 			{
 				return;
 			}
@@ -573,33 +555,26 @@ public sealed partial class NearbyCharactersService : IDisposable
 			if (searchEntry != null)
 			{
 				this.lodestoneCache.SaveResolvedId(
-					cacheKey, lodestoneId.Value, searchEntry.Name, searchEntry.HomeWorldId,
-					DateTime.UtcNow, searchEntry.AvatarUrlHash, searchEntry.FreeCompanyId,
+					lodestoneId.Value, searchEntry.Name, searchEntry.HomeWorldId, DateTime.UtcNow,
+					searchEntry.AvatarUrlHash, searchEntry.FreeCompanyId,
 					searchEntry.FreeCompanyName, freeCompanyKnown: true);
-			}
-
-			this.characterDirectory.SetLookupResult(
-				contentId, lodestoneId,
-				isPrivate ? NearbyLookupState.AccessRestricted : NearbyLookupState.Found, null);
-
-			if (searchEntry != null)
-			{
 				this.RecordFreeCompanyTag(
 					known, searchEntry.FreeCompanyId, searchEntry.FreeCompanyName);
 			}
 			else if (profile != null)
 			{
 				var fetchedAtUtc = DateTime.UtcNow;
-				this.lodestoneCache.SaveCachedProfile(cacheKey, profile, fetchedAtUtc);
+				this.lodestoneCache.SaveCachedProfile(profile, fetchedAtUtc);
 				this.groupSearch.ApplyFetchedProfile(lodestoneId.Value, profile, fetchedAtUtc);
 				this.RecordFreeCompanyTag(known, profile.FreeCompanyId, profile.FreeCompanyName);
 			}
 
-			if (this.echoList.IsPinned(contentId, lodestoneId))
+			if (this.echoList.IsPinned(contentId, lodestoneId) &&
+				this.lodestoneCache.TryGetById(lodestoneId.Value) is { } stored)
 			{
-				var avatarUrlHash = profile?.AvatarUrlHash ?? searchEntry?.AvatarUrlHash ??
-					this.lodestoneCache.TryGetResolvedAvatarUrlHash(cacheKey);
-				_ = this.DiscoverPinnedWorldHistoryAsync(contentId, avatarUrlHash, worldName);
+				_ = this.DiscoverPinnedWorldHistoryAsync(
+					contentId, stored.AvatarUrlHash,
+					GameDataResolver.ResolveWorldName(this.dataManager, stored.HomeWorldId));
 			}
 		}
 		catch (LodestoneNotFoundException)
@@ -628,23 +603,45 @@ public sealed partial class NearbyCharactersService : IDisposable
 		}
 	}
 
+	private ulong? FindUnheldCachedId(KnownCharacter known) =>
+		this.lodestoneCache
+			.FindIdsByName(known.Data.Name, known.Data.HomeWorldId)
+			.Select(id => (ulong?)id)
+			.FirstOrDefault(id => !this.characterDirectory.IsLodestoneIdHeldByOther(
+				id!.Value, known.Data.ContentId));
+
+	private static bool SameNameWorld(LodestoneProfile profile, PlayerLocalData data) =>
+		string.Equals(profile.Name, data.Name, StringComparison.OrdinalIgnoreCase) &&
+		profile.HomeWorldId == data.HomeWorldId;
+
+	private bool IsPastNameWorld(LodestoneProfile profile, KnownCharacter known)
+	{
+		var worldName = GameDataResolver.ResolveWorldName(this.dataManager, profile.HomeWorldId);
+		return this.characterDirectory
+			.GetNameHistories([known.Data.ContentId])
+			.GetValueOrDefault(known.Data.ContentId)?
+			.Any(entry =>
+				string.Equals(entry.Name, profile.Name, StringComparison.OrdinalIgnoreCase) &&
+				string.Equals(entry.HomeWorldName, worldName, StringComparison.OrdinalIgnoreCase))
+			?? false;
+	}
+
 	private async Task<(ulong? LodestoneId, LodestoneProfile? Profile, bool IsPrivate)>
 		VerifyCachedIdAsync(
-			ulong cachedId, KnownCharacter known, string cacheKey,
-			CancellationToken cancellationToken)
+			ulong cachedId, KnownCharacter known, CancellationToken cancellationToken)
 	{
 		try
 		{
 			var profile = await this.client
 				.GetProfileAsync(cachedId, this.dataManager, cancellationToken)
 				.ConfigureAwait(false);
-			if (profile.Name == known.Data.Name && profile.HomeWorldId == known.Data.HomeWorldId)
+			if (NearbyCharactersService.SameNameWorld(profile, known.Data) ||
+				this.IsPastNameWorld(profile, known))
 			{
 				return (cachedId, profile, false);
 			}
 
-			this.lodestoneCache.SaveCachedProfile(
-				CharacterKey.Build(profile.Name, profile.HomeWorldId), profile, DateTime.UtcNow);
+			this.lodestoneCache.SaveCachedProfile(profile, DateTime.UtcNow);
 		}
 		catch (LodestoneAccessRestrictedException)
 		{
@@ -660,7 +657,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 			}
 			else if (this.echoList.IsPinnedLodestoneId(cachedId))
 			{
-				this.lodestoneCache.SavePinnedProfileSnapshot(cachedId, cacheKey, isPrivate: false);
+				this.lodestoneCache.SavePinnedProfileSnapshot(cachedId, isPrivate: false);
 			}
 
 			if (this.characterDirectory.TryGetByLodestoneId(cachedId) == null)
@@ -677,8 +674,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 		if (this.echoList.IsPinned(known.Data.ContentId, lodestoneId))
 		{
 			this.lodestoneCache.SavePinnedProfileSnapshot(
-				lodestoneId, CharacterKey.Build(known.Data.Name, known.Data.HomeWorldId),
-				known.LookupState == NearbyLookupState.AccessRestricted);
+				lodestoneId, known.LookupState == NearbyLookupState.AccessRestricted);
 		}
 
 		this.characterDirectory.SetLookupResult(

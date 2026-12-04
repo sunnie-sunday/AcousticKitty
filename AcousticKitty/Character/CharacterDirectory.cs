@@ -29,6 +29,10 @@ public sealed partial class CharacterDirectory : IDisposable
 	private static readonly string HiddenIndexFilter =
 		$"LookupState = {(int)NearbyLookupState.NotFound}";
 
+	private static readonly string ActiveFilter =
+		$"LookupState NOT IN ({(int)NearbyLookupState.Transferred}, " +
+		$"{(int)NearbyLookupState.Deleted}, {(int)NearbyLookupState.ConflictHold})";
+
 	private static readonly string PendingQuery =
 		"SELECT * FROM KnownCharacters INDEXED BY KnownCharacters_Queue " +
 		$"WHERE {CharacterDirectory.QueueIndexFilter} ";
@@ -65,31 +69,17 @@ public sealed partial class CharacterDirectory : IDisposable
 			null);
 
 	public KnownCharacter? TryGetByNameWorld(string name, uint homeWorldId) =>
-		this.Read<KnownCharacter?>(
-			() =>
-			{
-				var row = this.connection.Table<KnownCharacterRow>()
-					.FirstOrDefault(r => r.Name == name && r.HomeWorldId == homeWorldId &&
-						r.LookupState != (int)NearbyLookupState.Transferred &&
-						r.LookupState != (int)NearbyLookupState.Deleted);
-				return row == null ? null : ToKnownCharacter(row);
-			},
+		this.Read(
+			() => this.QueryFirst(
+				"SELECT * FROM KnownCharacters WHERE Name = ? AND HomeWorldId = ? " +
+				$"AND LookupState NOT IN ({(int)NearbyLookupState.Transferred}, " +
+				$"{(int)NearbyLookupState.Deleted}) LIMIT 1",
+				name, (long)homeWorldId),
 			null);
 
 	public KnownCharacter? TryGetActiveHolder(
 		string name, uint homeWorldId, ulong exceptContentId) =>
-		this.Read<KnownCharacter?>(
-			() =>
-			{
-				var except = (long)exceptContentId;
-				var row = this.connection.Table<KnownCharacterRow>()
-					.FirstOrDefault(r => r.Name == name && r.HomeWorldId == homeWorldId &&
-						r.ContentId != except &&
-						r.LookupState != (int)NearbyLookupState.Transferred &&
-						r.LookupState != (int)NearbyLookupState.Deleted);
-				return row == null ? null : ToKnownCharacter(row);
-			},
-			null);
+		this.Read(() => this.FindActiveHolder(name, homeWorldId, exceptContentId), null);
 
 	public void PromoteMatureConflictHolds(DateTime nowUtc) =>
 		this.Write(() => this.connection.Execute(
@@ -98,47 +88,69 @@ public sealed partial class CharacterDirectory : IDisposable
 			(int)NearbyLookupState.Pending, (int)NearbyLookupState.ConflictHold,
 			UtcTimestamp.ToStored(nowUtc)));
 
-	public bool HoldIfLodestoneIdTaken(ulong contentId, ulong lodestoneId, DateTime nowUtc)
-	{
-		if (this.TryGetByLodestoneId(lodestoneId) is not { } owner ||
-			owner.Data.ContentId == contentId)
-		{
-			return false;
-		}
+	public bool IsLodestoneIdHeldByOther(ulong lodestoneId, ulong contentId) =>
+		this.Read(() => this.FindOtherHolders(lodestoneId, contentId, limit: 1).Count > 0, true);
 
-		this.SetLookupResult(
-			contentId, null, NearbyLookupState.ConflictHold, null,
-			dueAtUtc: nowUtc + CharacterDirectory.ReuseHoldDuration);
-		return true;
-	}
-
-	public void ReleaseLodestoneId(ulong lodestoneId, ulong keptContentId, DateTime dueAtUtc)
-	{
-		var id = (long)lodestoneId;
-		var kept = (long)keptContentId;
-		var holders = this.Read<IReadOnlyList<ulong>>(
-			() => this.connection.Table<KnownCharacterRow>()
-				.Where(row => row.LodestoneId == id && row.ContentId != kept)
-				.Select(row => (ulong)row.ContentId)
-				.ToArray(),
-			Array.Empty<ulong>());
-		foreach (var contentId in holders)
-		{
-			this.SetLookupResult(
-				contentId, null, NearbyLookupState.Pending, null, clearOverride: false,
-				dueAtUtc: dueAtUtc);
-		}
-	}
-
-	public KnownCharacter? TryGetByLodestoneId(ulong lodestoneId) =>
-		this.Read<KnownCharacter?>(
+	public bool ClaimLodestoneId(
+		ulong contentId,
+		ulong lodestoneId,
+		NearbyLookupState state,
+		bool releaseOthers,
+		DateTime nowUtc,
+		DateTime? dueAtUtc = null,
+		bool clearOverride = true) =>
+		this.Read(
 			() =>
 			{
-				var row = this.connection.Table<KnownCharacterRow>()
-					.FirstOrDefault(r => r.LodestoneId == (long)lodestoneId);
-				return row == null ? null : ToKnownCharacter(row);
+				var claimed = false;
+				this.connection.RunInTransaction(() =>
+				{
+					var others = this.FindOtherHolders(lodestoneId, contentId, limit: -1);
+					if (others.Count > 0 && !releaseOthers)
+					{
+						this.SetLookupResultRow(
+							contentId, null, NearbyLookupState.ConflictHold, null, true,
+							nowUtc + CharacterDirectory.ReuseHoldDuration);
+						return;
+					}
+
+					foreach (var other in others)
+					{
+						this.SetLookupResultRow(
+							other, null, NearbyLookupState.Pending, null, false, nowUtc);
+					}
+
+					this.SetLookupResultRow(
+						contentId, lodestoneId, state, null, clearOverride, dueAtUtc);
+					claimed = true;
+				});
+				return claimed;
 			},
+			false);
+
+	public KnownCharacter? TryGetByLodestoneId(ulong lodestoneId) =>
+		this.Read(
+			() => this.QueryFirst(
+				"SELECT * FROM KnownCharacters WHERE LodestoneId = ? LIMIT 1", (long)lodestoneId),
 			null);
+
+	public (IReadOnlySet<ulong> HeldIds, IReadOnlySet<string> UnresolvedNames) GetUnseenLinks() =>
+		this.Read<(IReadOnlySet<ulong>, IReadOnlySet<string>)>(
+			() =>
+			{
+				var held = this.connection
+					.QueryScalars<long>(
+						"SELECT LodestoneId FROM KnownCharacters WHERE LodestoneId IS NOT NULL")
+					.Select(id => (ulong)id)
+					.ToHashSet();
+				var unresolved = this.connection
+					.Query<NameWorldRow>(
+						"SELECT Name, HomeWorldId FROM KnownCharacters WHERE LodestoneId IS NULL")
+					.Select(row => CharacterKey.Build(row.Name, (uint)row.HomeWorldId))
+					.ToHashSet(StringComparer.OrdinalIgnoreCase);
+				return (held, unresolved);
+			},
+			(new HashSet<ulong>(), new HashSet<string>()));
 
 	public void UpdateNameWorld(ulong contentId, string newName, uint newHomeWorldId) =>
 		this.Write(() =>
@@ -181,42 +193,8 @@ public sealed partial class CharacterDirectory : IDisposable
 	public void SetLookupResult(
 		ulong contentId, ulong? lodestoneId, NearbyLookupState state, string? errorMessage,
 		bool clearOverride = true, DateTime? dueAtUtc = null) =>
-		this.Write(() =>
-		{
-			var row = this.connection.Find<KnownCharacterRow>((long)contentId);
-			if (row == null)
-			{
-				return;
-			}
-
-			var isRetriableFailure = state == NearbyLookupState.Pending && errorMessage != null;
-			row.ConsecutiveFailureCount = isRetriableFailure ? row.ConsecutiveFailureCount + 1 : 0;
-
-			row.LodestoneId = lodestoneId.HasValue ? (long)lodestoneId.Value : null;
-			var newState = isRetriableFailure &&
-				row.ConsecutiveFailureCount >= MaxConsecutiveLookupFailures
-					? NearbyLookupState.Error
-					: state;
-			row.LookupState = (int)newState;
-			row.LookupErrorMessage = errorMessage;
-			if (dueAtUtc.HasValue)
-			{
-				row.DueAt = UtcTimestamp.ToStored(dueAtUtc.Value);
-			}
-			else if (newState is NearbyLookupState.NotFound or NearbyLookupState.AccessRestricted
-				or NearbyLookupState.Deleted or NearbyLookupState.Error)
-			{
-				row.DueAt =
-					UtcTimestamp.ToStored(DateTime.UtcNow + CharacterDirectory.RecheckCooldown);
-			}
-
-			if (clearOverride)
-			{
-				row.OverrideLodestoneId = null;
-			}
-
-			this.connection.Update(row);
-		});
+		this.Write(() => this.SetLookupResultRow(
+			contentId, lodestoneId, state, errorMessage, clearOverride, dueAtUtc));
 
 	public void QueueOverride(ulong contentId, ulong lodestoneId, DateTime dueAtUtc) =>
 		this.Write(() =>
@@ -312,14 +290,6 @@ public sealed partial class CharacterDirectory : IDisposable
 				.ToArray(),
 			Array.Empty<KnownCharacter>());
 
-	public IReadOnlyList<string> GetAllNameWorldKeys() =>
-		this.Read<IReadOnlyList<string>>(
-			() => this.connection
-				.Query<NameWorldRow>("SELECT Name, HomeWorldId FROM KnownCharacters")
-				.Select(row => CharacterKey.Build(row.Name, (uint)row.HomeWorldId))
-				.ToArray(),
-			Array.Empty<string>());
-
 	public void RecordNameHistory(ulong contentId, string name, string homeWorldName, DateTime seenUntilUtc) =>
 		this.nameHistory.RecordNameHistory(contentId, name, homeWorldName, seenUntilUtc);
 
@@ -375,13 +345,75 @@ public sealed partial class CharacterDirectory : IDisposable
 		}
 	}
 
+	private KnownCharacter? QueryFirst(string sql, params object[] args) =>
+		this.connection
+			.Query<KnownCharacterRow>(sql, args)
+			.Select(ToKnownCharacter)
+			.FirstOrDefault();
+
+	private KnownCharacter? FindActiveHolder(
+		string name, uint homeWorldId, ulong exceptContentId) =>
+		this.QueryFirst(
+			"SELECT * FROM KnownCharacters WHERE Name = ? AND HomeWorldId = ? AND ContentId != ? " +
+			$"AND {CharacterDirectory.ActiveFilter} LIMIT 1",
+			name, (long)homeWorldId, (long)exceptContentId);
+
+	private IReadOnlyList<ulong> FindOtherHolders(ulong lodestoneId, ulong contentId, int limit) =>
+		this.connection
+			.QueryScalars<long>(
+				"SELECT ContentId FROM KnownCharacters WHERE LodestoneId = ? AND ContentId != ? " +
+				"LIMIT ?",
+				(long)lodestoneId, (long)contentId, limit)
+			.Select(id => (ulong)id)
+			.ToArray();
+
+	private void SetLookupResultRow(
+		ulong contentId, ulong? lodestoneId, NearbyLookupState state, string? errorMessage,
+		bool clearOverride, DateTime? dueAtUtc)
+	{
+		var row = this.connection.Find<KnownCharacterRow>((long)contentId);
+		if (row == null)
+		{
+			return;
+		}
+
+		var isRetriableFailure = state == NearbyLookupState.Pending && errorMessage != null;
+		row.ConsecutiveFailureCount = isRetriableFailure ? row.ConsecutiveFailureCount + 1 : 0;
+
+		row.LodestoneId = lodestoneId.HasValue ? (long)lodestoneId.Value : null;
+		var newState = isRetriableFailure &&
+			row.ConsecutiveFailureCount >= MaxConsecutiveLookupFailures
+				? NearbyLookupState.Error
+				: state;
+		row.LookupState = (int)newState;
+		row.LookupErrorMessage = errorMessage;
+		if (dueAtUtc.HasValue)
+		{
+			row.DueAt = UtcTimestamp.ToStored(dueAtUtc.Value);
+		}
+		else if (newState is NearbyLookupState.NotFound or NearbyLookupState.AccessRestricted
+			or NearbyLookupState.Deleted or NearbyLookupState.Error)
+		{
+			row.DueAt =
+				UtcTimestamp.ToStored(DateTime.UtcNow + CharacterDirectory.RecheckCooldown);
+		}
+
+		if (clearOverride)
+		{
+			row.OverrideLodestoneId = null;
+		}
+
+		this.connection.Update(row);
+	}
+
 	private void UpsertSnapshotRow(
 		PlayerLocalData data, DateTime lastSeenUtc, bool freeCompanyTagShown)
 	{
 		var existing = this.connection.Find<KnownCharacterRow>((long)data.ContentId);
 		var isBackFromTransfer = existing is { LookupState: (int)NearbyLookupState.Transferred } &&
 			(!string.Equals(existing.Name, data.Name, StringComparison.OrdinalIgnoreCase) ||
-				existing.HomeWorldId != data.HomeWorldId);
+				existing.HomeWorldId != data.HomeWorldId ||
+				this.FindActiveHolder(data.Name, data.HomeWorldId, data.ContentId) == null);
 		var keepsStoredTag = existing != null && existing.HomeWorldId == data.HomeWorldId &&
 			data.FreeCompanyTag == null && !freeCompanyTagShown;
 		var seenAt = UtcTimestamp.ToStored(lastSeenUtc);

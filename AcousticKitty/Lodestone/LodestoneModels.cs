@@ -22,25 +22,6 @@ public sealed record LodestoneProfile(
 		ulong? freeCompanyId, string? freeCompanyName, bool isPrivate) =>
 		new(lodestoneId, name, homeWorldId, avatarUrlHash, IsPartiallyPrivate: isPrivate,
 			freeCompanyId, freeCompanyName);
-
-	public static (Lazy<LodestoneProfile>? Profile, DateTime? FetchedAtUtc) ResolveOrPartial(
-		CachedProfileEntry? cached, ResolvedCharacterEntry? resolved, bool isPrivate)
-	{
-		if (cached != null)
-		{
-			return (cached.Profile, cached.FetchedAtUtc);
-		}
-
-		if (resolved == null)
-		{
-			return (null, null);
-		}
-
-		var partial = LodestoneProfile.BuildPartial(
-			resolved.LodestoneId, resolved.Name, resolved.HomeWorldId, resolved.AvatarUrlHash,
-			resolved.FreeCompanyId, resolved.FreeCompanyName, isPrivate);
-		return (new Lazy<LodestoneProfile>(() => partial), null);
-	}
 }
 
 public enum SocialGroupKind
@@ -78,19 +59,21 @@ public sealed record GroupRoster(
 	int PageCount,
 	bool IsComplete);
 
-public sealed record CachedProfileEntry(
-	string Key, Lazy<LodestoneProfile> Profile, DateTime FetchedAtUtc);
-
 public sealed record ResolvedCharacterEntry(
-	string Key,
 	string Name,
 	uint HomeWorldId,
 	ulong LodestoneId,
 	DateTime ResolvedAtUtc,
 	string? AvatarUrlHash,
-	ulong? FreeCompanyId = null,
-	string? FreeCompanyName = null,
-	DateTime? ProfileFetchedAtUtc = null);
+	ulong? FreeCompanyId,
+	string? FreeCompanyName,
+	DateTime? ProfileFetchedAtUtc)
+{
+	public LodestoneProfile ToProfile(bool isPrivate) =>
+		LodestoneProfile.BuildPartial(
+			this.LodestoneId, this.Name, this.HomeWorldId, this.AvatarUrlHash, this.FreeCompanyId,
+			this.FreeCompanyName, isPrivate);
+}
 
 public sealed record PinnedProfileSnapshot(LodestoneProfile Profile, DateTime? FetchedAtUtc);
 

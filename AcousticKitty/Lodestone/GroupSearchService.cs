@@ -415,9 +415,8 @@ public sealed class GroupSearchService(
 		var stopwatch = Stopwatch.StartNew();
 		var collected = new List<GroupMemberViewModel>(entries.Count);
 
-		var resolvedIdUpdates = new List<(
-			string Key, ulong LodestoneId, string Name, uint HomeWorldId, DateTime ResolvedAtUtc,
-			string? AvatarUrlHash, ulong? FreeCompanyId, string? FreeCompanyName)>(entries.Count);
+		var resolvedEntries = new List<MemberListEntry>(entries.Count);
+		var profileMembers = new List<(GroupMemberViewModel Member, bool IsPrivate)>();
 
 		var tagSightings =
 			new List<(FreeCompanyTagSighting Sighting, KnownCharacter Known, string? Name)>();
@@ -450,7 +449,9 @@ public sealed class GroupSearchService(
 			if (viewModel.KnownCharacter == null &&
 				characterDirectory.TryGetByLodestoneId(entry.CharacterId) is { } matchedByLodestoneId)
 			{
-				if (matchedByLodestoneId.Data.Name != entry.Name ||
+				var renamed = !string.Equals(
+					matchedByLodestoneId.Data.Name, entry.Name, StringComparison.OrdinalIgnoreCase);
+				if (renamed ||
 					matchedByLodestoneId.Data.HomeWorldId != entry.HomeWorldId)
 				{
 					CharacterTransferRecorder.Record(
@@ -486,11 +487,7 @@ public sealed class GroupSearchService(
 				viewModel.KnownCharacter = null;
 			}
 
-			var cacheKey = CharacterKey.Build(entry.Name, entry.HomeWorldId);
-
-			resolvedIdUpdates.Add((
-				cacheKey, entry.CharacterId, entry.Name, entry.HomeWorldId, DateTime.UtcNow,
-				entry.AvatarUrlHash, entry.FreeCompanyId, entry.FreeCompanyName));
+			resolvedEntries.Add(entry);
 
 			if (viewModel.KnownCharacter is { } matchedCharacter &&
 				FreeCompanyTagSighting.From(matchedCharacter, entry.FreeCompanyId, dataManager)
@@ -503,14 +500,10 @@ public sealed class GroupSearchService(
 				(viewModel.KnownCharacter is { } pinCandidate &&
 					echoList.IsPinned(pinCandidate.Data.ContentId, null));
 
-			if ((viewModel.IsPinned || viewModel.KnownCharacter != null) &&
-				!this.TryApplyCachedProfile(viewModel, cacheKey) &&
-				!(viewModel.IsPinned && this.TryApplyPinnedSnapshot(viewModel)))
+			if (viewModel.IsPinned || viewModel.KnownCharacter != null)
 			{
-				viewModel.Profile = LodestoneProfile.BuildPartial(
-					entry.CharacterId, entry.Name, entry.HomeWorldId, entry.AvatarUrlHash,
-					entry.FreeCompanyId, entry.FreeCompanyName,
-					viewModel.KnownCharacter?.LookupState == NearbyLookupState.AccessRestricted);
+				profileMembers.Add((viewModel,
+					viewModel.KnownCharacter?.LookupState == NearbyLookupState.AccessRestricted));
 			}
 
 			collected.Add(viewModel);
@@ -526,7 +519,8 @@ public sealed class GroupSearchService(
 		}
 
 		lodestoneCache.SaveResolvedIds(
-			resolvedIdUpdates, freeCompanyKnown: kind != SocialGroupKind.PvpTeam);
+			resolvedEntries, DateTime.UtcNow, freeCompanyKnown: kind != SocialGroupKind.PvpTeam);
+		this.ApplyStoredProfiles(profileMembers);
 
 		var learned = freeCompanies.RecordTags(
 			tagSightings.Select(tagSighting => tagSighting.Sighting).ToArray());
@@ -560,30 +554,28 @@ public sealed class GroupSearchService(
 		return collected;
 	}
 
-	private bool TryApplyCachedProfile(GroupMemberViewModel viewModel, string cacheKey)
+	private void ApplyStoredProfiles(
+		IReadOnlyList<(GroupMemberViewModel Member, bool IsPrivate)> profileMembers)
 	{
-		var cached = lodestoneCache.TryGetCachedProfile(cacheKey);
-		if (cached == null)
+		var stored = lodestoneCache
+			.GetResolvedForLodestoneIds(
+				profileMembers.Select(item => item.Member.Entry.CharacterId))
+			.ToDictionary(row => row.LodestoneId);
+		foreach (var (member, isPrivate) in profileMembers)
 		{
-			return false;
+			var entry = member.Entry;
+			if (stored.TryGetValue(entry.CharacterId, out var row))
+			{
+				member.Profile = row.ToProfile(isPrivate);
+				member.ProfileFetchedAtUtc = row.ProfileFetchedAtUtc;
+			}
+			else
+			{
+				member.Profile = LodestoneProfile.BuildPartial(
+					entry.CharacterId, entry.Name, entry.HomeWorldId, entry.AvatarUrlHash,
+					entry.FreeCompanyId, entry.FreeCompanyName, isPrivate);
+			}
 		}
-
-		viewModel.Profile = cached.Value.Profile;
-		viewModel.ProfileFetchedAtUtc = cached.Value.FetchedAtUtc;
-		return true;
-	}
-
-	private bool TryApplyPinnedSnapshot(GroupMemberViewModel viewModel)
-	{
-		var snapshot = lodestoneCache.TryGetPinnedProfileSnapshot(viewModel.Entry.CharacterId);
-		if (snapshot == null)
-		{
-			return false;
-		}
-
-		viewModel.Profile = snapshot.Profile;
-		viewModel.ProfileFetchedAtUtc = snapshot.FetchedAtUtc;
-		return true;
 	}
 
 	private void ResolveMatchedMember(ulong contentId, ulong lodestoneId, SocialGroupKind kind)
@@ -594,24 +586,13 @@ public sealed class GroupSearchService(
 			return;
 		}
 
-		if (kind == SocialGroupKind.PvpTeam)
-		{
-			characterDirectory.SetLookupResult(
-				contentId, lodestoneId, NearbyLookupState.Pending, null, clearOverride: false,
-				dueAtUtc: DateTime.UtcNow);
-			return;
-		}
-
-		if (pinnedLodestoneId == lodestoneId)
-		{
-			characterDirectory.ReleaseLodestoneId(lodestoneId, contentId, DateTime.UtcNow);
-		}
-		else if (characterDirectory.HoldIfLodestoneIdTaken(contentId, lodestoneId, DateTime.UtcNow))
-		{
-			return;
-		}
-
-		characterDirectory.SetLookupResult(contentId, lodestoneId, NearbyLookupState.Found, null);
+		var now = DateTime.UtcNow;
+		var isPvpTeam = kind == SocialGroupKind.PvpTeam;
+		characterDirectory.ClaimLodestoneId(
+			contentId, lodestoneId,
+			isPvpTeam ? NearbyLookupState.Pending : NearbyLookupState.Found,
+			releaseOthers: pinnedLodestoneId == lodestoneId, now,
+			dueAtUtc: isPvpTeam ? now : null, clearOverride: !isPvpTeam);
 	}
 
 	#endregion

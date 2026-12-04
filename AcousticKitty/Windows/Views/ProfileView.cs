@@ -21,7 +21,10 @@ internal static class ProfileView
 {
 	public static string? ResolveAvatarUrl(
 		LodestoneProfile? profile, string? fallbackAvatarUrlHash, string worldName) =>
-		AvatarUrlBuilder.Build(profile?.AvatarUrlHash ?? fallbackAvatarUrlHash, worldName);
+		profile?.AvatarUrlHash is { } hash
+			? AvatarUrlBuilder.Build(
+				hash, GameDataResolver.ResolveWorldName(Plugin.DataManager, profile.HomeWorldId))
+			: AvatarUrlBuilder.Build(fallbackAvatarUrlHash, worldName);
 
 	public static void DrawAvatar(Plugin plugin, string? avatarUrl, float size)
 	{
@@ -121,7 +124,7 @@ internal static class ProfileView
 	}
 
 	public static bool NameDrifted(PlayerLocalData data, LodestoneProfile profile) =>
-		data.Name != profile.Name;
+		!string.Equals(data.Name, profile.Name, StringComparison.OrdinalIgnoreCase);
 
 	public static bool HomeWorldDrifted(PlayerLocalData data, LodestoneProfile profile) =>
 		data.HomeWorldId != profile.HomeWorldId;

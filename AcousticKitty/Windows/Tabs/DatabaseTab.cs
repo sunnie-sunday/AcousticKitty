@@ -236,10 +236,10 @@ internal sealed class DatabaseTab(Plugin plugin)
 		MemberRow.Draw(
 			plugin,
 			new CharacterRowData(
-				entry.CacheKey,
+				entry.RowKey,
 				entry.IsPinned,
 				ProfileView.ResolveAvatarUrl(
-					entry.Profile?.Value, entry.AvatarUrlHash, entry.AvatarWorld ?? entry.World),
+					entry.Profile?.Value, entry.AvatarUrlHash, entry.World),
 				primaryLine,
 				badge,
 				IsBusy: false,
@@ -266,7 +266,7 @@ internal sealed class DatabaseTab(Plugin plugin)
 		DatabaseEntryViewModel entry, PlayerLocalData data, float rowStartX, float rowStartY,
 		float availWidth) =>
 		LodestoneOverride.Draw(
-			this.hiddenLodestoneIdInputs, entry.CacheKey, data.Name, data.FreeCompanyTag, entry.World,
+			this.hiddenLodestoneIdInputs, entry.RowKey, data.Name, data.FreeCompanyTag, entry.World,
 			data.ContentId, plugin.NearbyCharactersService.QueueOverride, rowStartX, rowStartY,
 			availWidth);
 }

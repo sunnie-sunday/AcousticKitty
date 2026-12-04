@@ -14,14 +14,6 @@ namespace AcousticKitty.Common;
 internal static class CharacterKey
 {
 	public static string Build(string name, uint homeWorldId) => $"{name}@{homeWorldId}";
-
-	public static bool TryParse(string key, out string name, out uint homeWorldId)
-	{
-		var at = key.LastIndexOf('@');
-		name = at > 0 ? key[..at] : string.Empty;
-		homeWorldId = 0;
-		return at > 0 && uint.TryParse(key.AsSpan(at + 1), out homeWorldId);
-	}
 }
 
 internal static class FreeCompanyIds
