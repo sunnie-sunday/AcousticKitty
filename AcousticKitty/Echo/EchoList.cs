@@ -217,7 +217,7 @@ public sealed class ProfileRefresh
 		}
 
 		CharacterTransferRecorder.Record(
-			this.characterDirectory, this.lodestoneCache, this.dataManager,
+			this.characterDirectory, this.dataManager,
 			known.Data.ContentId, known.Data.Name, known.Data.HomeWorldId, known.LastSeenUtc,
 			profile.Name, profile.HomeWorldId, pin.LodestoneId);
 		this.characterDirectory.UpdateNameWorld(
@@ -239,15 +239,7 @@ public sealed class ProfileRefresh
 
 	private void Save(PinnedCharacter pin, LodestoneProfile profile)
 	{
-		var key = CharacterKey.Build(profile.Name, profile.HomeWorldId);
-		var fetchedAtUtc = DateTime.UtcNow;
-		this.lodestoneCache.SaveResolvedId(
-			key, pin.LodestoneId, profile.Name, profile.HomeWorldId, fetchedAtUtc,
-			profile.AvatarUrlHash, profile.FreeCompanyId, profile.FreeCompanyName,
-			freeCompanyKnown: !profile.IsPartiallyPrivate);
-		if (!this.lodestoneCache.SaveCachedProfile(key, profile, fetchedAtUtc))
-		{
-			this.log.Warning(ProfileRegressionGuard.LogMessage(profile.Name));
-		}
+		this.lodestoneCache.SaveCachedProfile(
+			CharacterKey.Build(profile.Name, profile.HomeWorldId), profile, DateTime.UtcNow);
 	}
 }

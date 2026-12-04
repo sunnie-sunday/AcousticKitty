@@ -17,7 +17,8 @@ using SQLite;
 
 namespace AcousticKitty.Common;
 
-internal sealed record StoreMigrationStep(string Description, Action<SQLiteConnection> Apply);
+internal sealed record StoreMigrationStep(
+	string Description, Func<SQLiteConnection, string?> Apply);
 
 internal static class Migrations
 {
@@ -25,12 +26,21 @@ internal static class Migrations
 
 	public static readonly StoreMigrationStep[] CharacterCacheSteps =
 	[
-		new("compact rows and FirstSeenAt", Migrations.CompactCharacterCache),
+		new("compact rows and FirstSeenAt", connection =>
+		{
+			Migrations.CompactCharacterCache(connection);
+			return null;
+		}),
 	];
 
 	public static readonly StoreMigrationStep[] LodestoneCacheSteps =
 	[
-		new("free company tables", Migrations.CreateFreeCompanyTables),
+		new("free company tables", connection =>
+		{
+			Migrations.CreateFreeCompanyTables(connection);
+			return null;
+		}),
+		new("characters by Lodestone ID", Migrations.KeyResolvedCharactersById),
 	];
 
 	private static readonly string[] SqliteSidecarSuffixes = ["", "-wal", "-shm", "-journal"];
@@ -84,11 +94,12 @@ internal static class Migrations
 			var step = steps[targetVersion - 1];
 			var stepVersion = targetVersion;
 			var stopwatch = Stopwatch.StartNew();
+			string? detail = null;
 			try
 			{
 				connection.RunInTransaction(() =>
 				{
-					step.Apply(connection);
+					detail = step.Apply(connection);
 					Migrations.SetStoreVersion(connection, stepVersion);
 				});
 			}
@@ -102,7 +113,7 @@ internal static class Migrations
 
 			log.Information(
 				$"{fileName}: migrated to version {stepVersion} ({step.Description}) " +
-				$"in {stopwatch.ElapsedMilliseconds} ms.");
+				$"in {stopwatch.ElapsedMilliseconds} ms" + (detail == null ? "." : $": {detail}."));
 		}
 	}
 
@@ -301,6 +312,195 @@ internal static class Migrations
 		}
 	}
 
+	private static string KeyResolvedCharactersById(SQLiteConnection connection)
+	{
+		connection.Execute(
+			"CREATE TABLE \"LodestoneNames\" (" +
+			"\"Id\" integer primary key autoincrement not null, \"LodestoneId\" integer, " +
+			"\"Name\" varchar collate NOCASE, \"HomeWorldId\" integer, \"SeenUntil\" integer)");
+		const string createCharacters =
+			"CREATE TABLE \"ResolvedCharacters\" (" +
+			"\"LodestoneId\" integer primary key not null, \"Name\" varchar collate NOCASE, " +
+			"\"HomeWorldId\" integer, \"ResolvedAt\" integer, \"ProfileFetchedAt\" integer, " +
+			"\"AvatarUrlHash\" blob, \"FcN\" integer)";
+
+		var counts = new CharacterMergeCounts();
+		var hasProfiles = connection.GetTableInfo("CachedProfiles").Count > 0;
+		if (!Migrations.RebuildTable(
+			connection, "ResolvedCharacters", createCharacters,
+			oldTable => Migrations.MergeCharacters(connection, oldTable, hasProfiles, counts)))
+		{
+			connection.Execute(createCharacters);
+		}
+
+		if (hasProfiles)
+		{
+			connection.Execute("DROP TABLE CachedProfiles");
+		}
+
+		return counts.ToString();
+	}
+
+	private static void MergeCharacters(
+		SQLiteConnection connection, string oldTable, bool hasProfiles, CharacterMergeCounts counts)
+	{
+		var columns = connection.GetTableInfo(oldTable).Select(column => column.Name).ToHashSet();
+		var freeCompanyId = columns.Contains("FreeCompanyId") ? "FreeCompanyId" : "NULL";
+		var sql =
+			"SELECT 0 AS IsProfile, LodestoneId, Name, HomeWorldId, " +
+			$"{Migrations.UnixMillisecondsFromText("ResolvedAtUtc")} AS WrittenAt, " +
+			"AvatarUrlHash, " +
+			$"{freeCompanyId} AS FreeCompanyId, NULL AS ProfileJson FROM {oldTable}";
+		if (hasProfiles)
+		{
+			counts.Skipped = connection.ExecuteScalar<int>(
+				"SELECT COUNT(*) FROM CachedProfiles WHERE NOT json_valid(ProfileJson)");
+			sql +=
+				" UNION ALL SELECT 1, json_extract(ProfileJson, '$.LodestoneId'), " +
+				"json_extract(ProfileJson, '$.Name'), " +
+				"json_extract(ProfileJson, '$.HomeWorldId'), " +
+				$"{Migrations.UnixMillisecondsFromText("FetchedAtUtc")}, " +
+				"json_extract(ProfileJson, '$.AvatarUrlHash'), NULL, ProfileJson " +
+				"FROM CachedProfiles WHERE json_valid(ProfileJson)";
+		}
+
+		var group = new List<LegacyCharacterSource>();
+		foreach (var source in connection.DeferredQuery<LegacyCharacterSource>(
+			sql + " ORDER BY LodestoneId"))
+		{
+			if (source.LodestoneId == null || string.IsNullOrEmpty(source.Name) ||
+				source.HomeWorldId == null)
+			{
+				counts.Skipped++;
+				continue;
+			}
+
+			if (group.Count > 0 && group[0].LodestoneId != source.LodestoneId)
+			{
+				Migrations.MergeCharacter(connection, group, counts);
+				group.Clear();
+			}
+
+			group.Add(source);
+		}
+
+		if (group.Count > 0)
+		{
+			Migrations.MergeCharacter(connection, group, counts);
+		}
+	}
+
+	private static void MergeCharacter(
+		SQLiteConnection connection, List<LegacyCharacterSource> group, CharacterMergeCounts counts)
+	{
+		var ordered = group
+			.OrderByDescending(source => source.WrittenAt ?? long.MinValue)
+			.ThenByDescending(source => source.IsProfile)
+			.ToArray();
+		var winner = ordered[0];
+		var homeWorldId = winner.HomeWorldId!.Value;
+		var avatarUrlHash = ordered
+			.Where(source => source.HomeWorldId == homeWorldId)
+			.Select(source => AvatarHashes.ToStored(source.AvatarUrlHash))
+			.FirstOrDefault(hash => hash != null);
+
+		long? freeCompanyN = null;
+		foreach (var source in ordered)
+		{
+			ulong? freeCompanyId;
+			if (source.IsProfile == 1)
+			{
+				if (Migrations.ReadProfilePrivacy(source.ProfileJson))
+				{
+					continue;
+				}
+
+				freeCompanyId = Migrations.ReadProfileFreeCompany(source.ProfileJson)?.Id;
+			}
+			else
+			{
+				freeCompanyId = source.FreeCompanyId is { } stored ? (ulong)stored : null;
+			}
+
+			if (source.HomeWorldId == homeWorldId && freeCompanyId is { } id &&
+				FreeCompanyIds.TrySplit(id, (uint)homeWorldId, out var n))
+			{
+				freeCompanyN = n;
+			}
+
+			break;
+		}
+
+		var profiles = group.Where(source => source.IsProfile == 1).ToArray();
+		connection.Execute(
+			"INSERT INTO ResolvedCharacters (LodestoneId, Name, HomeWorldId, ResolvedAt, " +
+			"ProfileFetchedAt, AvatarUrlHash, FcN) VALUES (?, ?, ?, ?, ?, ?, ?)",
+			winner.LodestoneId, winner.Name, homeWorldId, winner.WrittenAt ?? 0,
+			profiles.Length > 0 ? profiles.Max(source => source.WrittenAt) : null,
+			avatarUrlHash, freeCompanyN);
+
+		foreach (var pair in group
+			.Where(source => source.HomeWorldId != homeWorldId ||
+				!string.Equals(source.Name, winner.Name, StringComparison.OrdinalIgnoreCase))
+			.GroupBy(source => (source.Name!.ToUpperInvariant(), source.HomeWorldId)))
+		{
+			var newest = pair.MaxBy(source => source.WrittenAt ?? long.MinValue)!;
+			connection.Execute(
+				"INSERT INTO LodestoneNames (LodestoneId, Name, HomeWorldId, SeenUntil) " +
+				"VALUES (?, ?, ?, ?)",
+				winner.LodestoneId, newest.Name, newest.HomeWorldId, newest.WrittenAt ?? 0);
+			counts.Names++;
+		}
+
+		counts.Characters++;
+		counts.Rows += group.Count - profiles.Length;
+		counts.Profiles += profiles.Length;
+		counts.UnreadableTimes += group.Count(source => source.WrittenAt == null);
+	}
+
+	private static bool ReadProfilePrivacy(string? profileJson)
+	{
+		try
+		{
+			using var document = JsonDocument.Parse(profileJson ?? "null");
+			return document.RootElement.ValueKind == JsonValueKind.Object &&
+				document.RootElement.TryGetProperty("IsPartiallyPrivate", out var isPrivate) &&
+				isPrivate.ValueKind == JsonValueKind.True;
+		}
+		catch (JsonException)
+		{
+			return false;
+		}
+	}
+
+	private sealed class CharacterMergeCounts
+	{
+		public int Characters { get; set; }
+		public int Rows { get; set; }
+		public int Profiles { get; set; }
+		public int Names { get; set; }
+		public int UnreadableTimes { get; set; }
+		public int Skipped { get; set; }
+
+		public override string ToString() =>
+			$"{this.Characters} character(s) from {this.Rows} row(s) and {this.Profiles} " +
+			$"profile(s), {this.Names} old name(s)" +
+			(this.UnreadableTimes > 0 ? $", {this.UnreadableTimes} unreadable timestamp(s)" : "") +
+			(this.Skipped > 0 ? $", {this.Skipped} unreadable source(s) skipped" : "");
+	}
+
+	private sealed class LegacyCharacterSource
+	{
+		public int IsProfile { get; set; }
+		public long? LodestoneId { get; set; }
+		public string? Name { get; set; }
+		public long? HomeWorldId { get; set; }
+		public long? WrittenAt { get; set; }
+		public string? AvatarUrlHash { get; set; }
+		public long? FreeCompanyId { get; set; }
+		public string? ProfileJson { get; set; }
+	}
+
 	private sealed class LegacyResolvedFreeCompany
 	{
 		public long FreeCompanyId { get; set; }
@@ -385,30 +585,19 @@ internal static class Migrations
 		IDataManager dataManager)
 	{
 		var tagged = characterDirectory.GetAllWithFreeCompanyTag();
-		var keys = tagged
-			.Select(known => CharacterKey.Build(known.Data.Name, known.Data.HomeWorldId))
-			.ToArray();
-		var resolvedByKey = lodestoneCache.GetResolvedForKeys(keys)
-			.ToDictionary(entry => entry.Key);
-		var profilesByKey = lodestoneCache.GetCachedProfilesForKeys(keys)
-			.ToDictionary(entry => entry.Key);
+		var resolvedById = lodestoneCache
+			.GetResolvedForLodestoneIds(tagged.Select(known => known.LodestoneId).OfType<ulong>())
+			.ToDictionary(entry => entry.LodestoneId);
 
 		var sightings = new List<FreeCompanyTagSighting>();
 		foreach (var known in tagged)
 		{
-			var key = CharacterKey.Build(known.Data.Name, known.Data.HomeWorldId);
-			if (resolvedByKey.TryGetValue(key, out var resolved) &&
+			if (known.LodestoneId is { } lodestoneId &&
+				resolvedById.TryGetValue(lodestoneId, out var resolved) &&
 				FreeCompanyTagSighting.From(
-					known, resolved.FreeCompanyId, dataManager) is { } fromRow)
+					known, resolved.FreeCompanyId, dataManager) is { } sighting)
 			{
-				sightings.Add(fromRow);
-			}
-
-			if (profilesByKey.TryGetValue(key, out var cached) &&
-				FreeCompanyTagSighting.From(
-					known, cached.Profile.Value.FreeCompanyId, dataManager) is { } fromProfile)
-			{
-				sightings.Add(fromProfile);
+				sightings.Add(sighting);
 			}
 		}
 

@@ -89,7 +89,8 @@ public sealed record ResolvedCharacterEntry(
 	DateTime ResolvedAtUtc,
 	string? AvatarUrlHash,
 	ulong? FreeCompanyId = null,
-	string? FreeCompanyName = null);
+	string? FreeCompanyName = null,
+	DateTime? ProfileFetchedAtUtc = null);
 
 public sealed record PinnedProfileSnapshot(LodestoneProfile Profile, DateTime? FetchedAtUtc);
 

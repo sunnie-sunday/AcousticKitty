@@ -454,7 +454,7 @@ public sealed class GroupSearchService(
 					matchedByLodestoneId.Data.HomeWorldId != entry.HomeWorldId)
 				{
 					CharacterTransferRecorder.Record(
-						characterDirectory, lodestoneCache, dataManager,
+						characterDirectory, dataManager,
 						matchedByLodestoneId.Data.ContentId, matchedByLodestoneId.Data.Name,
 						matchedByLodestoneId.Data.HomeWorldId, matchedByLodestoneId.LastSeenUtc,
 						entry.Name, entry.HomeWorldId, matchedByLodestoneId.LodestoneId);

@@ -314,7 +314,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 		}
 
 		CharacterTransferRecorder.Record(
-			this.characterDirectory, this.lodestoneCache, this.dataManager,
+			this.characterDirectory, this.dataManager,
 			data.ContentId, known.Data.Name, known.Data.HomeWorldId, known.LastSeenUtc,
 			data.Name, data.HomeWorldId, known.LodestoneId);
 	}
@@ -346,7 +346,6 @@ public sealed partial class NearbyCharactersService : IDisposable
 			return;
 		}
 
-		this.lodestoneCache.DeleteCharacters(new[] { nameWorldKey });
 		if (!this.echoList.IsPinned(data.ContentId, null))
 		{
 			this.characterDirectory.SetLookupResult(
@@ -571,12 +570,13 @@ public sealed partial class NearbyCharactersService : IDisposable
 				return;
 			}
 
-			this.lodestoneCache.SaveResolvedId(
-				cacheKey, lodestoneId.Value, known.Data.Name, known.Data.HomeWorldId, DateTime.UtcNow,
-				searchEntry?.AvatarUrlHash ?? profile?.AvatarUrlHash,
-				searchEntry?.FreeCompanyId ?? profile?.FreeCompanyId,
-				searchEntry?.FreeCompanyName ?? profile?.FreeCompanyName,
-				freeCompanyKnown: searchEntry != null || profile is { IsPartiallyPrivate: false });
+			if (searchEntry != null)
+			{
+				this.lodestoneCache.SaveResolvedId(
+					cacheKey, lodestoneId.Value, searchEntry.Name, searchEntry.HomeWorldId,
+					DateTime.UtcNow, searchEntry.AvatarUrlHash, searchEntry.FreeCompanyId,
+					searchEntry.FreeCompanyName, freeCompanyKnown: true);
+			}
 
 			this.characterDirectory.SetLookupResult(
 				contentId, lodestoneId,
@@ -590,16 +590,9 @@ public sealed partial class NearbyCharactersService : IDisposable
 			else if (profile != null)
 			{
 				var fetchedAtUtc = DateTime.UtcNow;
-				if (this.lodestoneCache.SaveCachedProfile(cacheKey, profile, fetchedAtUtc))
-				{
-					this.groupSearch.ApplyFetchedProfile(lodestoneId.Value, profile, fetchedAtUtc);
-					this.RecordFreeCompanyTag(
-						known, profile.FreeCompanyId, profile.FreeCompanyName);
-				}
-				else
-				{
-					this.log.Warning(ProfileRegressionGuard.LogMessage(known.Data.Name));
-				}
+				this.lodestoneCache.SaveCachedProfile(cacheKey, profile, fetchedAtUtc);
+				this.groupSearch.ApplyFetchedProfile(lodestoneId.Value, profile, fetchedAtUtc);
+				this.RecordFreeCompanyTag(known, profile.FreeCompanyId, profile.FreeCompanyName);
 			}
 
 			if (this.echoList.IsPinned(contentId, lodestoneId))
@@ -649,6 +642,9 @@ public sealed partial class NearbyCharactersService : IDisposable
 			{
 				return (cachedId, profile, false);
 			}
+
+			this.lodestoneCache.SaveCachedProfile(
+				CharacterKey.Build(profile.Name, profile.HomeWorldId), profile, DateTime.UtcNow);
 		}
 		catch (LodestoneAccessRestrictedException)
 		{
@@ -666,9 +662,13 @@ public sealed partial class NearbyCharactersService : IDisposable
 			{
 				this.lodestoneCache.SavePinnedProfileSnapshot(cachedId, cacheKey, isPrivate: false);
 			}
+
+			if (this.characterDirectory.TryGetByLodestoneId(cachedId) == null)
+			{
+				this.lodestoneCache.DeleteCharacter(cachedId);
+			}
 		}
 
-		this.lodestoneCache.DeleteCharacters(new[] { cacheKey });
 		return (null, null, false);
 	}
 

@@ -119,6 +119,14 @@ public sealed class FreeCompanyStore
 		return marked;
 	}
 
+	internal static bool CountsMember(long writtenAt, long? rosterFetchedAt, long? disbandedAt) =>
+		(rosterFetchedAt is not { } fetchedAt || writtenAt >= fetchedAt) &&
+		(disbandedAt is not { } disbanded || writtenAt >= disbanded);
+
+	internal bool CountsMember(ulong freeCompanyId, long writtenAt) =>
+		this.connection.Find<FreeCompanyRow>((long)freeCompanyId) is not { } row ||
+		FreeCompanyStore.CountsMember(writtenAt, row.LastRosterFetchedAt, row.DisbandedAt);
+
 	internal void SaveFreeCompany(ulong? freeCompanyId, string? name)
 	{
 		if (freeCompanyId is not { } id || string.IsNullOrEmpty(name))

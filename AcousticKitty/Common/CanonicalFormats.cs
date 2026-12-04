@@ -14,11 +14,59 @@ namespace AcousticKitty.Common;
 internal static class CharacterKey
 {
 	public static string Build(string name, uint homeWorldId) => $"{name}@{homeWorldId}";
+
+	public static bool TryParse(string key, out string name, out uint homeWorldId)
+	{
+		var at = key.LastIndexOf('@');
+		name = at > 0 ? key[..at] : string.Empty;
+		homeWorldId = 0;
+		return at > 0 && uint.TryParse(key.AsSpan(at + 1), out homeWorldId);
+	}
 }
 
 internal static class FreeCompanyIds
 {
+	private const ulong NMask = (1UL << 47) - 1;
+
 	public static uint HomeWorldId(ulong freeCompanyId) => (uint)((freeCompanyId >> 47) & 0xFFFF);
+
+	public static ulong N(ulong freeCompanyId) => freeCompanyId & NMask;
+
+	public static ulong Build(uint homeWorldId, ulong n) =>
+		(1UL << 63) | ((ulong)homeWorldId << 47) | n;
+
+	public static bool TrySplit(ulong freeCompanyId, uint homeWorldId, out long n)
+	{
+		n = (long)FreeCompanyIds.N(freeCompanyId);
+		return FreeCompanyIds.HomeWorldId(freeCompanyId) == homeWorldId &&
+			FreeCompanyIds.Build(homeWorldId, (ulong)n) == freeCompanyId;
+	}
+
+	public static string SqlBuild(string homeWorldIdColumn, string nColumn) =>
+		$"((1 << 63) | ({homeWorldIdColumn} << 47) | {nColumn})";
+}
+
+internal static class AvatarHashes
+{
+	public static byte[]? ToStored(string? avatarUrlHash)
+	{
+		if (avatarUrlHash is not { Length: 32 })
+		{
+			return null;
+		}
+
+		try
+		{
+			return Convert.FromHexString(avatarUrlHash);
+		}
+		catch (FormatException)
+		{
+			return null;
+		}
+	}
+
+	public static string? FromStored(byte[]? stored) =>
+		stored == null ? null : Convert.ToHexStringLower(stored);
 }
 
 internal static class CustomizeEncoding
