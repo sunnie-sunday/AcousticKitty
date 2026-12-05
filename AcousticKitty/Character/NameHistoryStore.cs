@@ -40,10 +40,11 @@ internal sealed partial class NameHistoryStore
 		this.Write(() =>
 		{
 			var seenUntil = UtcTimestamp.ToStored(seenUntilUtc);
-			var existing = this.connection.Table<NameHistoryRow>()
-				.Where(row => row.ContentId == (long)contentId && row.Name == name &&
-					row.HomeWorldName == homeWorldName)
-				.OrderByDescending(row => row.Id)
+			var existing = this.connection
+				.Query<NameHistoryRow>(
+					"SELECT * FROM NameHistory WHERE ContentId = ? AND Name = ? " +
+					"AND HomeWorldName = ? ORDER BY Id DESC LIMIT 1",
+					(long)contentId, name, homeWorldName)
 				.FirstOrDefault();
 			if (existing == null)
 			{
@@ -64,20 +65,19 @@ internal sealed partial class NameHistoryStore
 
 	public IReadOnlyList<string> GetHistoryWorldNames(ulong contentId) =>
 		this.Read<IReadOnlyList<string>>(
-			() => this.connection.Table<NameHistoryRow>()
-				.Where(row => row.ContentId == (long)contentId)
-				.Select(row => row.HomeWorldName)
-				.ToList(),
+			() => this.connection.QueryScalars<string>(
+				"SELECT HomeWorldName FROM NameHistory WHERE ContentId = ?", (long)contentId),
 			Array.Empty<string>());
 
 	public IReadOnlyList<(ulong ContentId, NameHistoryEntry Entry)> GetNameHistories(
 		IReadOnlyList<long> contentIds) =>
 		this.Read<IReadOnlyList<(ulong ContentId, NameHistoryEntry Entry)>>(
-			() => this.connection.Table<NameHistoryRow>()
-				.Where(row => contentIds.Contains(row.ContentId))
-				.OrderByDescending(row => row.SeenUntil)
-				.ThenByDescending(row => row.Id)
-				.ToList()
+			() => this.connection
+				.Query<NameHistoryRow>(
+					"SELECT * FROM NameHistory WHERE ContentId IN " +
+					$"({string.Join(", ", contentIds.Select(_ => "?"))}) " +
+					"ORDER BY SeenUntil DESC, Id DESC",
+					contentIds.Select(id => (object)id).ToArray())
 				.Select(row => ((ulong)row.ContentId, new NameHistoryEntry(
 					row.Name, row.HomeWorldName, UtcTimestamp.FromStored(row.SeenUntil))))
 				.ToArray(),

@@ -104,6 +104,58 @@ internal static class CustomizeEncoding
 			: string.Empty;
 }
 
+internal static class NameFilter
+{
+	public const int CountCap = 50_000;
+
+	private const string AfterLastPrefix = "\U0010FFFF";
+
+	public static bool Matches(string fullName, string filter)
+	{
+		if (fullName.AsSpan().StartsWith(filter, StringComparison.OrdinalIgnoreCase))
+		{
+			return true;
+		}
+
+		var spaceIndex = fullName.IndexOf(' ');
+		return spaceIndex >= 0 &&
+			fullName.AsSpan(spaceIndex + 1).StartsWith(filter, StringComparison.OrdinalIgnoreCase);
+	}
+
+	public static string LastName(string alias) =>
+		$"substr({alias}Name, instr({alias}Name, ' ') + 1) COLLATE NOCASE";
+
+	public static string FirstNameRange(string alias) => $"{alias}Name >= ? AND {alias}Name < ?";
+
+	public static string LastNameRange(string alias) =>
+		$"{NameFilter.LastName(alias)} >= ? AND {NameFilter.LastName(alias)} < ?";
+
+	public static string EitherRange(string alias) =>
+		$"(({NameFilter.FirstNameRange(alias)}) OR ({NameFilter.LastNameRange(alias)}))";
+
+	public static object[] RangeArgs(string filter) => [filter, filter + AfterLastPrefix];
+
+	public static object[] EitherArgs(string filter) =>
+		[filter, filter + AfterLastPrefix, filter, filter + AfterLastPrefix];
+
+	public static string CappedCount(string table) =>
+		$"SELECT (SELECT COUNT(*) FROM (SELECT 1 FROM {table} " +
+		$"WHERE {NameFilter.FirstNameRange("")} LIMIT ?)) + " +
+		$"(SELECT COUNT(*) FROM (SELECT 1 FROM {table} " +
+		$"WHERE {NameFilter.LastNameRange("")} LIMIT ?))";
+
+	public static object[] CappedCountArgs(string filter) =>
+		[filter, filter + AfterLastPrefix, CountCap, filter, filter + AfterLastPrefix, CountCap];
+
+	public static bool Collects(int matches, int offset, int limit, long rows) =>
+		matches < CountCap &&
+		(long)matches * matches <= (long)(offset + limit) * Math.Max(rows, 1);
+
+	public static string Candidates(string table, string idColumn) =>
+		$"SELECT {idColumn} FROM {table} WHERE {NameFilter.FirstNameRange("")} UNION " +
+		$"SELECT {idColumn} FROM {table} WHERE {NameFilter.LastNameRange("")}";
+}
+
 internal static class UtcTimestamp
 {
 	public static string Format(DateTime utcDateTime) =>

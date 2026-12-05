@@ -57,6 +57,7 @@ public sealed partial class CharacterDirectory : IDisposable
 		this.connection.CreateTable<KnownCharacterRow>();
 		CharacterDirectory.CreateQueryIndexes(this.connection);
 		this.nameHistory = new NameHistoryStore(this.connection, this.gate, () => this.disposed);
+		this.Pages = new DirectoryPages(this.connection, this.gate, () => this.disposed);
 		DatabaseVacuum.RunInBackground(this.connection, this.gate, () => this.disposed);
 	}
 
@@ -129,29 +130,34 @@ public sealed partial class CharacterDirectory : IDisposable
 			},
 			false);
 
+	public DirectoryPages Pages { get; }
+
+	public string DatabasePath => this.connection.DatabasePath;
+
+	public IReadOnlySet<ulong> GetHeldLodestoneIds(IReadOnlyCollection<ulong> lodestoneIds) =>
+		this.Read<IReadOnlySet<ulong>>(
+			() => lodestoneIds.Count == 0
+				? new HashSet<ulong>()
+				: this.connection
+					.QueryScalars<long>(
+						"SELECT LodestoneId FROM KnownCharacters WHERE LodestoneId IN " +
+						$"({string.Join(", ", lodestoneIds.Select(_ => "?"))})",
+						lodestoneIds.Select(id => (object)(long)id).ToArray())
+					.Select(id => (ulong)id)
+					.ToHashSet(),
+			new HashSet<ulong>());
+
+	public int CountWithLodestoneId() =>
+		this.Read(
+			() => this.connection.ExecuteScalar<int>(
+				"SELECT COUNT(*) FROM KnownCharacters WHERE LodestoneId IS NOT NULL"),
+			0);
+
 	public KnownCharacter? TryGetByLodestoneId(ulong lodestoneId) =>
 		this.Read(
 			() => this.QueryFirst(
 				"SELECT * FROM KnownCharacters WHERE LodestoneId = ? LIMIT 1", (long)lodestoneId),
 			null);
-
-	public (IReadOnlySet<ulong> HeldIds, IReadOnlySet<string> UnresolvedNames) GetUnseenLinks() =>
-		this.Read<(IReadOnlySet<ulong>, IReadOnlySet<string>)>(
-			() =>
-			{
-				var held = this.connection
-					.QueryScalars<long>(
-						"SELECT LodestoneId FROM KnownCharacters WHERE LodestoneId IS NOT NULL")
-					.Select(id => (ulong)id)
-					.ToHashSet();
-				var unresolved = this.connection
-					.Query<NameWorldRow>(
-						"SELECT Name, HomeWorldId FROM KnownCharacters WHERE LodestoneId IS NULL")
-					.Select(row => CharacterKey.Build(row.Name, (uint)row.HomeWorldId))
-					.ToHashSet(StringComparer.OrdinalIgnoreCase);
-				return (held, unresolved);
-			},
-			(new HashSet<ulong>(), new HashSet<string>()));
 
 	public void UpdateNameWorld(ulong contentId, string newName, uint newHomeWorldId) =>
 		this.Write(() =>
@@ -251,18 +257,6 @@ public sealed partial class CharacterDirectory : IDisposable
 			},
 			Array.Empty<KnownCharacter>());
 
-	public IReadOnlyList<KnownCharacter> GetMatched() =>
-		this.Read<IReadOnlyList<KnownCharacter>>(
-			() => this.connection.Table<KnownCharacterRow>()
-				.Where(row =>
-					row.LookupState == (int)NearbyLookupState.Found ||
-					row.LookupState == (int)NearbyLookupState.AccessRestricted ||
-					row.LookupState == (int)NearbyLookupState.Deleted)
-				.OrderBy(row => row.LastSeenAt)
-				.Select(ToKnownCharacter)
-				.ToArray(),
-			Array.Empty<KnownCharacter>());
-
 	public bool HasHiddenWithFreeCompanyTag(
 		string freeCompanyTag, uint homeWorldId, ulong excludedContentId) =>
 		this.Read(
@@ -273,20 +267,12 @@ public sealed partial class CharacterDirectory : IDisposable
 				freeCompanyTag, (long)homeWorldId, (long)excludedContentId).Count > 0,
 			false);
 
-	public IReadOnlyList<KnownCharacter> GetHidden() =>
-		this.Read<IReadOnlyList<KnownCharacter>>(
-			() => this.connection.Table<KnownCharacterRow>()
-				.Where(row => row.LookupState == (int)NearbyLookupState.NotFound)
-				.OrderBy(row => row.LastSeenAt)
-				.Select(ToKnownCharacter)
-				.ToArray(),
-			Array.Empty<KnownCharacter>());
-
 	public IReadOnlyList<KnownCharacter> GetAllWithFreeCompanyTag() =>
 		this.Read<IReadOnlyList<KnownCharacter>>(
-			() => this.connection.Table<KnownCharacterRow>()
-				.Where(row => row.FreeCompanyTag != null && row.FreeCompanyTag != "" &&
-					row.LookupState != (int)NearbyLookupState.Transferred)
+			() => this.connection
+				.Query<KnownCharacterRow>(
+					"SELECT * FROM KnownCharacters WHERE FreeCompanyTag <> '' " +
+					$"AND LookupState <> {(int)NearbyLookupState.Transferred}")
 				.Select(ToKnownCharacter)
 				.ToArray(),
 			Array.Empty<KnownCharacter>());
@@ -479,7 +465,7 @@ public sealed partial class CharacterDirectory : IDisposable
 			or (int)NearbyLookupState.Error &&
 		(row.DueAt == null || row.DueAt <= UtcTimestamp.ToStored(seenUtc));
 
-	private static KnownCharacter ToKnownCharacter(KnownCharacterRow row) => new(
+	internal static KnownCharacter ToKnownCharacter(KnownCharacterRow row) => new(
 		new PlayerLocalData(
 			row.Name,
 			(uint)row.HomeWorldId,
@@ -503,7 +489,7 @@ public sealed partial class CharacterDirectory : IDisposable
 	#region Row Types
 
 	[Table("KnownCharacters")]
-	private sealed class KnownCharacterRow
+	internal sealed class KnownCharacterRow
 	{
 		[PrimaryKey]
 		public long ContentId { get; set; }
@@ -537,11 +523,129 @@ public sealed partial class CharacterDirectory : IDisposable
 		public int ConsecutiveFailureCount { get; set; }
 	}
 
-	private sealed class NameWorldRow
+	#endregion
+}
+
+public sealed record DirectoryTier(
+	IReadOnlyList<NearbyLookupState> States,
+	bool RequiresLodestoneId,
+	IReadOnlyCollection<ulong> ExcludedContentIds,
+	IReadOnlyCollection<ulong> ExcludedLodestoneIds);
+
+public sealed class DirectoryPages(SQLiteConnection connection, object gate, Func<bool> isDisposed)
+{
+	private const string NewestFirst = " ORDER BY LastSeenAt DESC, ContentId DESC";
+
+	public int CountTier(DirectoryTier tier) =>
+		this.Read(
+			() =>
+			{
+				var states = DirectoryPages.StateList(tier);
+				var count = connection.ExecuteScalar<int>(
+					$"SELECT COUNT(*) FROM KnownCharacters WHERE LookupState IN ({states})");
+				var excluded = tier.ExcludedContentIds.Concat(tier.ExcludedLodestoneIds)
+					.Select(id => (object)(long)id)
+					.ToArray();
+				return excluded.Length == 0
+					? count
+					: count - connection.ExecuteScalar<int>(
+						"SELECT COUNT(*) FROM KnownCharacters WHERE (ContentId IN " +
+						$"({DirectoryPages.Placeholders(tier.ExcludedContentIds.Count)}) " +
+						"OR LodestoneId IN " +
+						$"({DirectoryPages.Placeholders(tier.ExcludedLodestoneIds.Count)})) " +
+						$"AND +LookupState IN ({states})",
+						excluded);
+			},
+			0);
+
+	public int CountNameMatches(string filter) =>
+		this.Read(
+			() => connection.ExecuteScalar<int>(
+				NameFilter.CappedCount("KnownCharacters"), NameFilter.CappedCountArgs(filter)),
+			0);
+
+	public int CountMatches(DirectoryTier tier, string filter) =>
+		this.Read(
+			() =>
+			{
+				var (sql, args) = DirectoryPages.CollectQuery(tier, filter, "COUNT(*)");
+				return connection.ExecuteScalar<int>(sql, args);
+			},
+			0);
+
+	public IReadOnlyList<KnownCharacter> GetPage(
+		DirectoryTier tier, string? filter, bool collect, int offset, int limit) =>
+		this.Read<IReadOnlyList<KnownCharacter>>(
+			() =>
+			{
+				var (sql, args) = filter != null && collect
+					? DirectoryPages.CollectQuery(tier, filter, "*")
+					: DirectoryPages.WalkQuery(tier, filter);
+				return connection
+					.Query<CharacterDirectory.KnownCharacterRow>(
+						sql + NewestFirst + " LIMIT ? OFFSET ?", [.. args, limit, offset])
+					.Select(CharacterDirectory.ToKnownCharacter)
+					.ToArray();
+			},
+			Array.Empty<KnownCharacter>());
+
+	private static (string Sql, object[] Args) WalkQuery(DirectoryTier tier, string? filter)
 	{
-		public string Name { get; set; } = string.Empty;
-		public long HomeWorldId { get; set; }
+		var (condition, args) = DirectoryPages.TierCondition(tier, filter);
+		var arms = tier.States.Select(state =>
+			"SELECT * FROM KnownCharacters INDEXED BY KnownCharacters_LookupState_LastSeenAt " +
+			$"WHERE LookupState = {(int)state}{condition}");
+		return (string.Join(" UNION ALL ", arms), tier.States.SelectMany(_ => args).ToArray());
 	}
 
-	#endregion
+	private static (string Sql, object[] Args) CollectQuery(
+		DirectoryTier tier, string filter, string columns)
+	{
+		var (condition, args) = DirectoryPages.TierCondition(tier, filter: null);
+		return (
+			$"SELECT {columns} FROM KnownCharacters WHERE ContentId IN " +
+			$"({NameFilter.Candidates("KnownCharacters", "ContentId")}) " +
+			$"AND +LookupState IN ({DirectoryPages.StateList(tier)}){condition}",
+			[.. NameFilter.RangeArgs(filter), .. NameFilter.RangeArgs(filter), .. args]);
+	}
+
+	private static (string Sql, object[] Args) TierCondition(DirectoryTier tier, string? filter)
+	{
+		var sql = filter != null ? " AND " + NameFilter.EitherRange("") : string.Empty;
+		var args = new List<object>(filter != null ? NameFilter.EitherArgs(filter) : []);
+		if (tier.RequiresLodestoneId)
+		{
+			sql += " AND LodestoneId IS NOT NULL";
+		}
+
+		if (tier.ExcludedContentIds.Count > 0)
+		{
+			sql += " AND ContentId NOT IN " +
+				$"({DirectoryPages.Placeholders(tier.ExcludedContentIds.Count)})";
+			args.AddRange(tier.ExcludedContentIds.Select(id => (object)(long)id));
+		}
+
+		if (tier.ExcludedLodestoneIds.Count > 0)
+		{
+			sql += " AND (LodestoneId IS NULL OR LodestoneId NOT IN " +
+				$"({DirectoryPages.Placeholders(tier.ExcludedLodestoneIds.Count)}))";
+			args.AddRange(tier.ExcludedLodestoneIds.Select(id => (object)(long)id));
+		}
+
+		return (sql, args.ToArray());
+	}
+
+	private static string StateList(DirectoryTier tier) =>
+		string.Join(", ", tier.States.Select(state => (int)state));
+
+	private static string Placeholders(int count) =>
+		string.Join(", ", Enumerable.Repeat("?", count));
+
+	private T Read<T>(Func<T> body, T whenDisposed)
+	{
+		lock (gate)
+		{
+			return isDisposed() ? whenDisposed : body();
+		}
+	}
 }

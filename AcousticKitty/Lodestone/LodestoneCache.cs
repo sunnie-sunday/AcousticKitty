@@ -9,6 +9,8 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using AcousticKitty.Common;
 using AcousticKitty.Migrations;
 using Dalamud.Plugin.Services;
@@ -20,17 +22,19 @@ public sealed partial class LodestoneCache : IDisposable
 {
 	private const int BulkQueryBatchSize = 500;
 
-	private static readonly string SelectEntries =
-		"SELECT r.LodestoneId, r.Name, r.HomeWorldId, r.ResolvedAt, r.ProfileFetchedAt, " +
+	internal const string EntryColumns =
+		"r.LodestoneId, r.Name, r.HomeWorldId, r.ResolvedAt, r.ProfileFetchedAt, " +
 		"r.AvatarUrlHash, r.FcN, f.Name AS FreeCompanyName, " +
-		"f.LastRosterFetchedAt AS RosterFetchedAt, f.DisbandedAt " +
-		"FROM ResolvedCharacters r LEFT JOIN FreeCompanies f ON f.FreeCompanyId = " +
-		FreeCompanyIds.SqlBuild("r.HomeWorldId", "r.FcN") + " ";
+		"f.LastRosterFetchedAt AS RosterFetchedAt, f.DisbandedAt";
+
+	private static readonly string SelectEntries =
+		$"SELECT {EntryColumns} {LodestoneCache.EntriesFrom(string.Empty)}";
 
 	private readonly SQLiteConnection connection;
 	private readonly object gate = new();
 	private readonly IPluginLog log;
 	private bool disposed;
+	private long? resolvedCount;
 
 	#region Public API
 
@@ -54,9 +58,15 @@ public sealed partial class LodestoneCache : IDisposable
 			"ON ResolvedCharacters (substr(Name, instr(Name, ' ') + 1) COLLATE NOCASE)");
 		this.FreeCompanies = new FreeCompanyStore(this.connection, this.gate, () => this.disposed);
 		DatabaseVacuum.RunInBackground(this.connection, this.gate, () => this.disposed);
+		this.Unseen = new UnseenPages(this.connection, this.gate, () => this.disposed);
+		this.CountResolvedInBackground();
 	}
 
 	public FreeCompanyStore FreeCompanies { get; }
+
+	public UnseenPages Unseen { get; }
+
+	public long? ResolvedCount => this.Read(() => this.resolvedCount, null);
 
 	public ResolvedCharacterEntry? TryGetById(ulong lodestoneId) =>
 		this.GetResolvedForLodestoneIds([lodestoneId]).FirstOrDefault();
@@ -73,33 +83,19 @@ public sealed partial class LodestoneCache : IDisposable
 			Array.Empty<ulong>());
 
 	public IReadOnlyList<ResolvedCharacterEntry> FindByNames(
-		IEnumerable<(string Name, uint HomeWorldId)> names)
-	{
-		var result = new List<ResolvedCharacterEntry>();
-		foreach (var chunk in names.Distinct().Chunk(BulkQueryBatchSize))
-		{
-			var pairs = string.Join(", ", chunk.Select(_ => "(?, ?)"));
-			var args = chunk
-				.SelectMany(pair => new object[] { pair.Name, (long)pair.HomeWorldId })
-				.ToArray();
-			lock (this.gate)
-			{
-				if (this.disposed)
-				{
-					return result;
-				}
-
-				result.AddRange(this.connection
+		IEnumerable<(string Name, uint HomeWorldId)> names) =>
+		names.Distinct().Chunk(BulkQueryBatchSize)
+			.SelectMany(chunk => this.Read(
+				() => this.connection
 					.Query<EntryRow>(
-						LodestoneCache.SelectEntries +
-						$"WHERE (r.Name, r.HomeWorldId) IN (VALUES {pairs})",
-						args)
-					.Select(LodestoneCache.ToEntry));
-			}
-		}
-
-		return result;
-	}
+						LodestoneCache.SelectEntries + "WHERE (r.Name, r.HomeWorldId) IN " +
+						$"(VALUES {string.Join(", ", chunk.Select(_ => "(?, ?)"))})",
+						chunk.SelectMany(pair => new object[] { pair.Name, (long)pair.HomeWorldId })
+							.ToArray())
+					.Select(LodestoneCache.ToEntry)
+					.ToArray(),
+				Array.Empty<ResolvedCharacterEntry>()))
+			.ToArray();
 
 	public void SaveResolvedId(
 		ulong lodestoneId,
@@ -140,45 +136,26 @@ public sealed partial class LodestoneCache : IDisposable
 			profile.AvatarUrlHash, profile.FreeCompanyId, profile.FreeCompanyName,
 			freeCompanyKnown: !profile.IsPartiallyPrivate, profileFetchedAtUtc: fetchedAtUtc)));
 
-	public IReadOnlyList<ResolvedCharacterEntry> GetAllResolved() =>
-		this.Read<IReadOnlyList<ResolvedCharacterEntry>>(
-			() => this.connection.Query<EntryRow>(LodestoneCache.SelectEntries)
-				.Select(LodestoneCache.ToEntry)
-				.ToArray(),
-			Array.Empty<ResolvedCharacterEntry>());
-
 	public IReadOnlyList<ResolvedCharacterEntry> GetResolvedForLodestoneIds(
-		IEnumerable<ulong> lodestoneIds)
-	{
-		var result = new List<ResolvedCharacterEntry>();
-		foreach (var chunk in lodestoneIds.Distinct().Chunk(BulkQueryBatchSize))
-		{
-			var placeholders = string.Join(", ", chunk.Select(_ => "?"));
-			var ids = chunk.Select(id => (object)(long)id).ToArray();
-			lock (this.gate)
-			{
-				if (this.disposed)
-				{
-					return result;
-				}
-
-				result.AddRange(this.connection
+		IEnumerable<ulong> lodestoneIds) =>
+		lodestoneIds.Distinct().Chunk(BulkQueryBatchSize)
+			.SelectMany(chunk => this.Read(
+				() => this.connection
 					.Query<EntryRow>(
-						LodestoneCache.SelectEntries + $"WHERE r.LodestoneId IN ({placeholders})",
-						ids)
-					.Select(LodestoneCache.ToEntry));
-			}
-		}
-
-		return result;
-	}
+						LodestoneCache.SelectEntries + "WHERE r.LodestoneId IN " +
+						$"({string.Join(", ", chunk.Select(_ => "?"))})",
+						chunk.Select(id => (object)(long)id).ToArray())
+					.Select(LodestoneCache.ToEntry)
+					.ToArray(),
+				Array.Empty<ResolvedCharacterEntry>()))
+			.ToArray();
 
 	public void DeleteCharacter(ulong lodestoneId) =>
 		this.Write(() => this.connection.RunInTransaction(() =>
 		{
 			this.connection.Execute(
 				"DELETE FROM LodestoneNames WHERE LodestoneId = ?", (long)lodestoneId);
-			this.connection.Execute(
+			this.resolvedCount -= this.connection.Execute(
 				"DELETE FROM ResolvedCharacters WHERE LodestoneId = ?", (long)lodestoneId);
 		}));
 
@@ -228,6 +205,23 @@ public sealed partial class LodestoneCache : IDisposable
 			},
 			null);
 
+	public IReadOnlyList<OldLodestoneName> GetOldNames(IReadOnlyCollection<ulong> lodestoneIds) =>
+		this.Read<IReadOnlyList<OldLodestoneName>>(
+			() => lodestoneIds.Count == 0
+				? Array.Empty<OldLodestoneName>()
+				: this.connection
+					.Query<OldNameRow>(
+						"SELECT LodestoneId, Name, HomeWorldId, SeenUntil FROM LodestoneNames " +
+						"WHERE LodestoneId IN " +
+						$"({string.Join(", ", lodestoneIds.Select(_ => "?"))}) " +
+						"ORDER BY SeenUntil DESC",
+						lodestoneIds.Select(id => (object)(long)id).ToArray())
+					.Select(row => new OldLodestoneName(
+						(ulong)row.LodestoneId, row.Name, (uint)row.HomeWorldId,
+						UtcTimestamp.FromStored(row.SeenUntil)))
+					.ToArray(),
+			Array.Empty<OldLodestoneName>());
+
 	public void Dispose()
 	{
 		lock (this.gate)
@@ -261,6 +255,20 @@ public sealed partial class LodestoneCache : IDisposable
 			body();
 		}
 	}
+
+	private void CountResolvedInBackground() =>
+		_ = Task.Run(() =>
+		{
+			try
+			{
+				this.Write(() => this.resolvedCount =
+					this.connection.ExecuteScalar<long>("SELECT COUNT(*) FROM ResolvedCharacters"));
+			}
+			catch (Exception ex)
+			{
+				this.log.Error(ex, "Lodestone cache: counting the resolved characters failed.");
+			}
+		});
 
 	private void Upsert(
 		ulong lodestoneId,
@@ -325,6 +333,7 @@ public sealed partial class LodestoneCache : IDisposable
 		if (existing == null)
 		{
 			this.connection.Insert(row);
+			this.resolvedCount++;
 		}
 		else
 		{
@@ -352,7 +361,11 @@ public sealed partial class LodestoneCache : IDisposable
 		return false;
 	}
 
-	private static ResolvedCharacterEntry ToEntry(EntryRow row)
+	internal static string EntriesFrom(string indexedBy) =>
+		$"FROM ResolvedCharacters AS r {indexedBy}LEFT JOIN FreeCompanies f ON f.FreeCompanyId = " +
+		FreeCompanyIds.SqlBuild("r.HomeWorldId", "r.FcN") + " ";
+
+	internal static ResolvedCharacterEntry ToEntry(EntryRow row)
 	{
 		var homeWorldId = (uint)row.HomeWorldId;
 		var freeCompanyId = row.FcN is { } n &&
@@ -407,7 +420,15 @@ public sealed partial class LodestoneCache : IDisposable
 		public string? FetchedAtUtc { get; set; }
 	}
 
-	private sealed class EntryRow
+	private sealed class OldNameRow
+	{
+		public long LodestoneId { get; set; }
+		public string Name { get; set; } = string.Empty;
+		public long HomeWorldId { get; set; }
+		public long SeenUntil { get; set; }
+	}
+
+	internal sealed class EntryRow
 	{
 		public long LodestoneId { get; set; }
 		public string Name { get; set; } = string.Empty;
@@ -422,4 +443,155 @@ public sealed partial class LodestoneCache : IDisposable
 	}
 
 	#endregion
+}
+
+public sealed record UnseenQuery(
+	string DirectoryPath,
+	IReadOnlyCollection<ulong> ExcludedLodestoneIds,
+	string? OwnName,
+	uint OwnHomeWorldId);
+
+public sealed class UnseenPages(SQLiteConnection connection, object gate, Func<bool> isDisposed)
+{
+	private const int LockedRetries = 3;
+
+	private const string NewestFirst = " ORDER BY r.ResolvedAt DESC, r.LodestoneId DESC";
+
+	private const string NotInDirectory =
+		" AND NOT EXISTS (SELECT 1 FROM d.KnownCharacters k WHERE k.LodestoneId = r.LodestoneId)" +
+		" AND NOT EXISTS (SELECT 1 FROM d.KnownCharacters k WHERE k.Name = r.Name " +
+		"AND k.HomeWorldId = r.HomeWorldId AND k.LodestoneId IS NULL)";
+
+	private string? attachedDirectoryPath;
+
+	public int CountNameMatches(string filter) =>
+		this.Read(
+			() => connection.ExecuteScalar<int>(
+				NameFilter.CappedCount("ResolvedCharacters"), NameFilter.CappedCountArgs(filter)),
+			0);
+
+	public int CountMatches(UnseenQuery query, string filter) =>
+		this.ReadAttached(
+			query,
+			() =>
+			{
+				var (sql, args) = UnseenPages.Collect(query, filter, "COUNT(*)");
+				return connection.ExecuteScalar<int>(sql, args);
+			},
+			0);
+
+	public IReadOnlyList<ResolvedCharacterEntry> GetPage(
+		UnseenQuery query, string? filter, bool collect, int offset, int limit) =>
+		this.ReadAttached<IReadOnlyList<ResolvedCharacterEntry>>(
+			query,
+			() =>
+			{
+				var (sql, args) = filter != null && collect
+					? UnseenPages.Collect(query, filter, LodestoneCache.EntryColumns)
+					: UnseenPages.Walk(query, filter);
+				return connection
+					.Query<LodestoneCache.EntryRow>(
+						sql + NewestFirst + " LIMIT ? OFFSET ?", [.. args, limit, offset])
+					.Select(LodestoneCache.ToEntry)
+					.ToArray();
+			},
+			Array.Empty<ResolvedCharacterEntry>());
+
+	private T ReadAttached<T>(UnseenQuery query, Func<T> body, T whenDisposed)
+	{
+		for (var attempt = 1; ; attempt++)
+		{
+			try
+			{
+				return this.Read(
+					() =>
+					{
+						this.AttachDirectory(query.DirectoryPath);
+						var result = whenDisposed;
+						connection.RunInTransaction(() =>
+						{
+							connection.ExecuteScalar<int>("SELECT COUNT(*) FROM d.sqlite_master");
+							result = body();
+						});
+						return result;
+					},
+					whenDisposed);
+			}
+			catch (SQLiteException ex) when (attempt < LockedRetries &&
+				ex.Result is SQLite3.Result.Busy or SQLite3.Result.Locked)
+			{
+				Thread.Sleep(250);
+			}
+		}
+	}
+
+	private void AttachDirectory(string directoryPath)
+	{
+		if (this.attachedDirectoryPath == directoryPath)
+		{
+			return;
+		}
+
+		if (this.attachedDirectoryPath != null)
+		{
+			connection.Execute("DETACH DATABASE d");
+		}
+
+		connection.Execute("ATTACH DATABASE ? AS d", directoryPath);
+		this.attachedDirectoryPath = directoryPath;
+	}
+
+	private static (string Sql, object[] Args) Walk(UnseenQuery query, string? filter)
+	{
+		var (condition, args) = UnseenPages.Condition(query);
+		var from = $"SELECT {LodestoneCache.EntryColumns} " +
+			LodestoneCache.EntriesFrom("INDEXED BY ResolvedCharacters_ResolvedAt ");
+		return filter == null
+			? ($"{from}WHERE 1{condition}", args)
+			: (
+				$"{from}WHERE {NameFilter.EitherRange("r.")}{condition}",
+				[.. NameFilter.EitherArgs(filter), .. args]);
+	}
+
+	private static (string Sql, object[] Args) Collect(
+		UnseenQuery query, string filter, string columns)
+	{
+		var (condition, args) = UnseenPages.Condition(query);
+		var from = columns == "COUNT(*)"
+			? "FROM ResolvedCharacters AS r "
+			: LodestoneCache.EntriesFrom(string.Empty);
+		return (
+			$"SELECT {columns} {from}WHERE r.LodestoneId IN " +
+			$"({NameFilter.Candidates("ResolvedCharacters", "LodestoneId")}){condition}",
+			[.. NameFilter.RangeArgs(filter), .. NameFilter.RangeArgs(filter), .. args]);
+	}
+
+	private static (string Sql, object[] Args) Condition(UnseenQuery query)
+	{
+		var sql = NotInDirectory;
+		var args = new List<object>();
+		if (query.ExcludedLodestoneIds.Count > 0)
+		{
+			sql += " AND r.LodestoneId NOT IN " +
+				$"({string.Join(", ", query.ExcludedLodestoneIds.Select(_ => "?"))})";
+			args.AddRange(query.ExcludedLodestoneIds.Select(id => (object)(long)id));
+		}
+
+		if (query.OwnName != null)
+		{
+			sql += " AND NOT (r.Name = ? AND r.HomeWorldId = ?)";
+			args.Add(query.OwnName);
+			args.Add((long)query.OwnHomeWorldId);
+		}
+
+		return (sql, args.ToArray());
+	}
+
+	private T Read<T>(Func<T> body, T whenDisposed)
+	{
+		lock (gate)
+		{
+			return isDisposed() ? whenDisposed : body();
+		}
+	}
 }

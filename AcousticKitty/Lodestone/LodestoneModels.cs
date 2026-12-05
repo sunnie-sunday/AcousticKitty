@@ -59,6 +59,9 @@ public sealed record GroupRoster(
 	int PageCount,
 	bool IsComplete);
 
+public sealed record OldLodestoneName(
+	ulong LodestoneId, string Name, uint HomeWorldId, DateTime SeenUntilUtc);
+
 public sealed record ResolvedCharacterEntry(
 	string Name,
 	uint HomeWorldId,

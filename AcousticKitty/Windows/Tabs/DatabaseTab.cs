@@ -15,8 +15,6 @@ namespace AcousticKitty.Windows.Tabs;
 
 internal sealed class DatabaseTab(Plugin plugin)
 {
-	private const int PageSize = 50;
-
 	private enum DatabaseSubTab
 	{
 		Stalkers,
@@ -25,21 +23,13 @@ internal sealed class DatabaseTab(Plugin plugin)
 		Unseen,
 	}
 
-	private string nameFilter = string.Empty;
-	private int pinnedPage;
-	private int matchedPage;
-	private int hiddenPage;
-	private int unseenPage;
+	private readonly int[] pages = new int[4];
+	private readonly Dictionary<string, string> hiddenLodestoneIdInputs = new();
 
+	private string nameFilter = string.Empty;
 	private DatabaseSubTab? lastDrawnSubTab;
 	private int reloadedHiddenResolvedCount;
-
-	private readonly FilterCache<DatabaseEntryViewModel> pinnedFilterCache = new();
-	private readonly FilterCache<DatabaseEntryViewModel> matchedFilterCache = new();
-	private readonly FilterCache<DatabaseEntryViewModel> hiddenFilterCache = new();
-	private readonly FilterCache<DatabaseEntryViewModel> unseenFilterCache = new();
-
-	private readonly Dictionary<string, string> hiddenLodestoneIdInputs = new();
+	private bool refreshRequested;
 
 	public void Draw(bool justSelected)
 	{
@@ -54,173 +44,119 @@ internal sealed class DatabaseTab(Plugin plugin)
 		}
 
 		DatabaseSubTab? activeSubTab = null;
-
-		if (ImGui.BeginTabItem(
-			$"{this.TabLabel("Stalkers", overview.Pinned.Count, DatabaseSubTab.Stalkers)}###DatabaseStalkersTab"))
+		foreach (var tab in Enum.GetValues<DatabaseSubTab>())
 		{
-			activeSubTab = DatabaseSubTab.Stalkers;
-			this.DrawSection(
-				overview.Pinned, this.pinnedFilterCache, ref this.pinnedPage, "DatabasePinned",
-				"The bundled list has no pinned characters.",
-				statusMessage: null, overview.IsReloadingPinned);
-			ImGui.EndTabItem();
-		}
+			var source = DatabaseTab.SourceOf(overview, tab);
+			if (!ImGui.BeginTabItem($"{this.TabLabel(tab, source)}###Database{tab}Tab"))
+			{
+				continue;
+			}
 
-		if (ImGui.BeginTabItem(
-			$"{this.TabLabel("Matched", overview.Matched.Count, DatabaseSubTab.Matched)}###DatabaseMatchedTab"))
-		{
-			activeSubTab = DatabaseSubTab.Matched;
-			this.DrawSection(
-				overview.Matched, this.matchedFilterCache, ref this.matchedPage, "DatabaseMatched",
-				"No character has both Character Data and a matched Lodestone profile yet.",
-				statusMessage: null, overview.IsReloadingMatched);
-			ImGui.EndTabItem();
-		}
-
-		if (ImGui.BeginTabItem(
-			$"{this.TabLabel("Hidden", overview.Hidden.Count, DatabaseSubTab.Hidden)}###DatabaseHiddenTab"))
-		{
-			activeSubTab = DatabaseSubTab.Hidden;
-			this.DrawSection(
-				overview.Hidden, this.hiddenFilterCache, ref this.hiddenPage, "DatabaseHidden",
-				"No character with Character Data has come up empty on a Lodestone search yet.",
-				"This character is hidden from search results.", overview.IsReloadingHidden,
-				allowOverride: true);
-			ImGui.EndTabItem();
-		}
-
-		if (ImGui.BeginTabItem(
-			$"{this.TabLabel("Unseen", overview.Unseen.Count, DatabaseSubTab.Unseen)}###DatabaseUnseenTab"))
-		{
-			activeSubTab = DatabaseSubTab.Unseen;
-			this.DrawSection(
-				overview.Unseen, this.unseenFilterCache, ref this.unseenPage, "DatabaseUnseen",
-				"No Lodestone match is known for a character without Character Data yet.",
-				statusMessage: null, overview.IsReloadingUnseen);
+			activeSubTab = tab;
+			this.DrawSection(source, ref this.pages[(int)tab], tab);
 			ImGui.EndTabItem();
 		}
 
 		ImGui.EndTabBar();
 
-		if (activeSubTab is { } active && (justSelected || this.lastDrawnSubTab != active))
+		if (activeSubTab is { } active)
 		{
-			this.ReloadSubTab(overview, active);
-		}
-		else if (activeSubTab == DatabaseSubTab.Hidden &&
-			plugin.GroupSearchService.ResolvedHiddenCount != this.reloadedHiddenResolvedCount)
-		{
-			this.ReloadHidden(overview);
+			var hiddenChanged = active == DatabaseSubTab.Hidden &&
+				plugin.GroupSearchService.ResolvedHiddenCount != this.reloadedHiddenResolvedCount;
+			var refresh = justSelected || this.lastDrawnSubTab != active || this.refreshRequested ||
+				hiddenChanged;
+			if (refresh && active == DatabaseSubTab.Hidden)
+			{
+				this.reloadedHiddenResolvedCount = plugin.GroupSearchService.ResolvedHiddenCount;
+			}
+
+			DatabaseTab.SourceOf(overview, active)
+				.Request(this.nameFilter, this.pages[(int)active], refresh);
 		}
 
+		this.refreshRequested = false;
 		this.lastDrawnSubTab = activeSubTab ?? this.lastDrawnSubTab;
 	}
 
-	private string TabLabel(string name, int count, DatabaseSubTab tab) =>
-		this.lastDrawnSubTab == tab ? $"{name} ({count})" : name;
-
-	private void ReloadSubTab(DatabaseOverviewService overview, DatabaseSubTab tab)
-	{
-		switch (tab)
+	private static DatabasePageSource SourceOf(
+		DatabaseOverviewService overview, DatabaseSubTab tab) =>
+		tab switch
 		{
-			case DatabaseSubTab.Stalkers:
-				overview.ReloadPinnedAsync();
-				break;
-			case DatabaseSubTab.Matched:
-				overview.ReloadMatchedAsync();
-				break;
-			case DatabaseSubTab.Hidden:
-				this.ReloadHidden(overview);
-				break;
-			case DatabaseSubTab.Unseen:
-				overview.ReloadUnseenAsync();
-				break;
-		}
-	}
+			DatabaseSubTab.Stalkers => overview.Pinned,
+			DatabaseSubTab.Matched => overview.Matched,
+			DatabaseSubTab.Hidden => overview.Hidden,
+			_ => overview.Unseen,
+		};
 
-	private void ReloadHidden(DatabaseOverviewService overview)
-	{
-		if (overview.IsReloadingHidden)
-		{
-			return;
-		}
-
-		this.reloadedHiddenResolvedCount = plugin.GroupSearchService.ResolvedHiddenCount;
-		overview.ReloadHiddenAsync();
-	}
-
-	private static bool IsReloadingSubTab(DatabaseOverviewService overview, DatabaseSubTab tab) => tab switch
-	{
-		DatabaseSubTab.Stalkers => overview.IsReloadingPinned,
-		DatabaseSubTab.Matched => overview.IsReloadingMatched,
-		DatabaseSubTab.Hidden => overview.IsReloadingHidden,
-		DatabaseSubTab.Unseen => overview.IsReloadingUnseen,
-		_ => false,
-	};
+	private string TabLabel(DatabaseSubTab tab, DatabasePageSource source) =>
+		this.lastDrawnSubTab == tab && source.Current.Count is { } count
+			? $"{tab} ({count})"
+			: tab.ToString();
 
 	private void DrawFilterAndRefresh(DatabaseOverviewService overview)
 	{
-		var currentSubTab = this.lastDrawnSubTab;
-		var isReloading = currentSubTab is { } tab && DatabaseTab.IsReloadingSubTab(overview, tab);
+		var isReloading = this.lastDrawnSubTab is { } tab &&
+			DatabaseTab.SourceOf(overview, tab).IsLoading;
 
 		FilterAndRefreshRow.Draw(
 			ref this.nameFilter,
-			onFilterChanged: () =>
-			{
-				this.pinnedPage = 0;
-				this.matchedPage = 0;
-				this.hiddenPage = 0;
-				this.unseenPage = 0;
-			},
+			onFilterChanged: () => Array.Clear(this.pages),
 			refreshEnabled: !isReloading,
-			onRefresh: () =>
-			{
-				if (currentSubTab is { } activeTab)
-				{
-					this.ReloadSubTab(overview, activeTab);
-				}
-			},
+			onRefresh: () => this.refreshRequested = true,
 			refreshIdSuffix: "DatabaseRefresh",
 			busyMessage: isReloading ? "Refreshing..." : null);
 	}
 
-	private void DrawSection(
-		IReadOnlyList<DatabaseEntryViewModel> entries,
-		FilterCache<DatabaseEntryViewModel> filterCache,
-		ref int page,
-		string childId,
-		string emptyMessage,
-		string? statusMessage,
-		bool isReloading,
-		bool allowOverride = false)
+	private void DrawSection(DatabasePageSource source, ref int page, DatabaseSubTab tab)
 	{
-		var (pageItems, filteredCount, totalPages) = PagedList.Apply(
-			filterCache, entries, this.nameFilter, entry => entry.Name, ref page, PageSize);
-
-		if (filterCache.IsFiltering)
+		var current = source.Current;
+		if (!source.IsLoading && current.Generation >= 0)
 		{
-			ImGui.TextColored(ImGuiColors.DalamudGrey3, "Filtering...");
+			page = current.Page;
 		}
 
-		if (filteredCount == 0)
+		var childId = $"Database{tab}";
+		if (current.Rows.Count == 0)
 		{
-			if (isReloading)
+			if (source.IsLoading || current.Generation < 0)
 			{
 				ImGui.TextColored(ImGuiColors.DalamudGrey3, "Loading...");
 			}
 			else
 			{
-				ImGui.TextWrapped(entries.Count == 0 ? emptyMessage : "No characters match this filter.");
+				ImGui.TextWrapped(
+					this.nameFilter.Length == 0
+						? DatabaseTab.EmptyMessage(tab)
+						: "No characters match this filter.");
+			}
+
+			if (page > 0)
+			{
+				PagedList.DrawPager(ref page, current.TotalPages, current.HasNext, childId);
 			}
 
 			return;
 		}
 
+		var statusMessage = tab == DatabaseSubTab.Hidden
+			? "This character is hidden from search results."
+			: null;
 		PagedList.DrawScrollableList(
-			childId, filteredCount, pageItems, "No characters match this filter.",
-			entry => this.DrawEntry(entry, statusMessage, allowOverride));
+			childId, current.Rows.Count, current.Rows, "No characters match this filter.",
+			entry => this.DrawEntry(entry, statusMessage, tab == DatabaseSubTab.Hidden));
 
-		PagedList.DrawPager(ref page, totalPages, childId);
+		PagedList.DrawPager(ref page, current.TotalPages, current.HasNext, childId);
 	}
+
+	private static string EmptyMessage(DatabaseSubTab tab) => tab switch
+	{
+		DatabaseSubTab.Stalkers => "The bundled list has no pinned characters.",
+		DatabaseSubTab.Matched =>
+			"No character has both Character Data and a matched Lodestone profile yet.",
+		DatabaseSubTab.Hidden =>
+			"No character with Character Data has come up empty on a Lodestone search yet.",
+		_ => "No Lodestone match is known for a character without Character Data yet.",
+	};
 
 	private void DrawEntry(
 		DatabaseEntryViewModel entry, string? statusMessage, bool allowOverride)
