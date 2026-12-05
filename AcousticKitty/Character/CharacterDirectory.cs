@@ -53,12 +53,14 @@ public sealed partial class CharacterDirectory : IDisposable
 		var databasePath = Path.Combine(pluginConfigDirectory, "character-cache.db3");
 
 		this.connection =
-			MigrationRunner.OpenStore(databasePath, MigrationRunner.CharacterCacheMigrations, log);
+			MigrationRunner.OpenStore(
+				databasePath, MigrationRunner.CharacterCacheMigrations, log, out var migrated);
 		this.connection.CreateTable<KnownCharacterRow>();
 		CharacterDirectory.CreateQueryIndexes(this.connection);
 		this.nameHistory = new NameHistoryStore(this.connection, this.gate, () => this.disposed);
 		this.Pages = new DirectoryPages(this.connection, this.gate, () => this.disposed);
-		DatabaseVacuum.RunInBackground(this.connection, this.gate, () => this.disposed);
+		DatabaseMaintenance.Start(
+			this.connection, this.gate, () => this.disposed, 8, migrated, log);
 	}
 
 	public KnownCharacter? TryGetByContentId(ulong contentId) =>

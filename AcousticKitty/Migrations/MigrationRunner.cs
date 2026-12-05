@@ -46,8 +46,9 @@ internal static class MigrationRunner
 
 	public static SQLiteConnection OpenStore(
 		string databasePath, IReadOnlyList<Migration<SQLiteConnection>> migrations,
-		IPluginLog log)
+		IPluginLog log, out bool migrated)
 	{
+		migrated = false;
 		var connection = new SQLiteConnection(databasePath);
 		try
 		{
@@ -59,7 +60,7 @@ internal static class MigrationRunner
 				return connection;
 			}
 
-			MigrationRunner.Run(
+			migrated = MigrationRunner.Run(
 				Path.GetFileName(databasePath), version, migrations, log, migration =>
 				{
 					string? detail = null;
@@ -143,7 +144,7 @@ internal static class MigrationRunner
 	public static string UnixMillisecondsFromText(string column) =>
 		$"CAST(round(unixepoch({column}, 'subsec') * 1000) AS INTEGER)";
 
-	private static void Run<TTarget>(
+	private static bool Run<TTarget>(
 		string name, int version, IReadOnlyList<Migration<TTarget>> migrations, IPluginLog log,
 		Func<Migration<TTarget>, string?> apply)
 	{
@@ -156,6 +157,7 @@ internal static class MigrationRunner
 			throw new InvalidOperationException(message);
 		}
 
+		var migrated = false;
 		foreach (var migration in migrations.Where(migration => migration.Version > version))
 		{
 			var stopwatch = Stopwatch.StartNew();
@@ -173,10 +175,13 @@ internal static class MigrationRunner
 			}
 
 			version = migration.Version;
+			migrated = true;
 			log.Information(
 				$"{name}: migrated to {migration.Release} ({migration.Description}) in " +
 				$"{stopwatch.ElapsedMilliseconds} ms" + (detail == null ? "." : $": {detail}."));
 		}
+
+		return migrated;
 	}
 
 	private static int Latest<TTarget>(IReadOnlyList<Migration<TTarget>> migrations) =>

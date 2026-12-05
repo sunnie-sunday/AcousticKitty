@@ -45,7 +45,8 @@ public sealed partial class LodestoneCache : IDisposable
 		var databasePath = Path.Combine(pluginConfigDirectory, "lodestone-cache.db3");
 
 		this.connection =
-			MigrationRunner.OpenStore(databasePath, MigrationRunner.LodestoneCacheMigrations, log);
+			MigrationRunner.OpenStore(
+				databasePath, MigrationRunner.LodestoneCacheMigrations, log, out var migrated);
 		this.connection.CreateTable<ResolvedCharacterRow>();
 		this.connection.Execute(
 			"CREATE TABLE IF NOT EXISTS \"LodestoneNames\" (" +
@@ -57,7 +58,8 @@ public sealed partial class LodestoneCache : IDisposable
 			"CREATE INDEX IF NOT EXISTS ResolvedCharacters_LastName " +
 			"ON ResolvedCharacters (substr(Name, instr(Name, ' ') + 1) COLLATE NOCASE)");
 		this.FreeCompanies = new FreeCompanyStore(this.connection, this.gate, () => this.disposed);
-		DatabaseVacuum.RunInBackground(this.connection, this.gate, () => this.disposed);
+		DatabaseMaintenance.Start(
+			this.connection, this.gate, () => this.disposed, 32, migrated, log);
 		this.Unseen = new UnseenPages(this.connection, this.gate, () => this.disposed);
 		this.CountResolvedInBackground();
 	}
@@ -460,7 +462,7 @@ public sealed class UnseenPages(SQLiteConnection connection, object gate, Func<b
 	private const string NotInDirectory =
 		" AND NOT EXISTS (SELECT 1 FROM d.KnownCharacters k WHERE k.LodestoneId = r.LodestoneId)" +
 		" AND NOT EXISTS (SELECT 1 FROM d.KnownCharacters k WHERE k.Name = r.Name " +
-		"AND k.HomeWorldId = r.HomeWorldId AND k.LodestoneId IS NULL)";
+		"AND k.HomeWorldId = r.HomeWorldId AND +k.LodestoneId IS NULL)";
 
 	private string? attachedDirectoryPath;
 
