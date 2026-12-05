@@ -31,9 +31,8 @@ public sealed partial class LodestoneCache : IDisposable
 		$"SELECT {EntryColumns} {LodestoneCache.EntriesFrom(string.Empty)}";
 
 	private readonly SQLiteConnection connection;
-	private readonly object gate = new();
+	private readonly StoreLock storeLock = new();
 	private readonly IPluginLog log;
-	private bool disposed;
 	private long? resolvedCount;
 
 	#region Public API
@@ -57,10 +56,9 @@ public sealed partial class LodestoneCache : IDisposable
 		this.connection.Execute(
 			"CREATE INDEX IF NOT EXISTS ResolvedCharacters_LastName " +
 			"ON ResolvedCharacters (substr(Name, instr(Name, ' ') + 1) COLLATE NOCASE)");
-		this.FreeCompanies = new FreeCompanyStore(this.connection, this.gate, () => this.disposed);
-		DatabaseMaintenance.Start(
-			this.connection, this.gate, () => this.disposed, 32, migrated, log);
-		this.Unseen = new UnseenPages(this.connection, this.gate, () => this.disposed);
+		this.FreeCompanies = new FreeCompanyStore(this.connection, this.storeLock);
+		DatabaseMaintenance.Start(this.connection, this.storeLock, 32, migrated, log);
+		this.Unseen = new UnseenPages(this.connection, this.storeLock);
 		this.CountResolvedInBackground();
 	}
 
@@ -145,7 +143,7 @@ public sealed partial class LodestoneCache : IDisposable
 				() => this.connection
 					.Query<EntryRow>(
 						LodestoneCache.SelectEntries + "WHERE r.LodestoneId IN " +
-						$"({string.Join(", ", chunk.Select(_ => "?"))})",
+						$"({SqlText.Placeholders(chunk.Length)})",
 						chunk.Select(id => (object)(long)id).ToArray())
 					.Select(LodestoneCache.ToEntry)
 					.ToArray(),
@@ -215,7 +213,7 @@ public sealed partial class LodestoneCache : IDisposable
 					.Query<OldNameRow>(
 						"SELECT LodestoneId, Name, HomeWorldId, SeenUntil FROM LodestoneNames " +
 						"WHERE LodestoneId IN " +
-						$"({string.Join(", ", lodestoneIds.Select(_ => "?"))}) " +
+						$"({SqlText.Placeholders(lodestoneIds.Count)}) " +
 						"ORDER BY SeenUntil DESC",
 						lodestoneIds.Select(id => (object)(long)id).ToArray())
 					.Select(row => new OldLodestoneName(
@@ -224,39 +222,15 @@ public sealed partial class LodestoneCache : IDisposable
 					.ToArray(),
 			Array.Empty<OldLodestoneName>());
 
-	public void Dispose()
-	{
-		lock (this.gate)
-		{
-			this.disposed = true;
-			this.connection.Dispose();
-		}
-	}
+	public void Dispose() => this.storeLock.Close(this.connection.Dispose);
 
 	#endregion
 
 	#region Private Implementation
 
-	private T Read<T>(Func<T> body, T whenDisposed)
-	{
-		lock (this.gate)
-		{
-			return this.disposed ? whenDisposed : body();
-		}
-	}
+	private T Read<T>(Func<T> body, T whenClosed) => this.storeLock.Read(body, whenClosed);
 
-	private void Write(Action body)
-	{
-		lock (this.gate)
-		{
-			if (this.disposed)
-			{
-				return;
-			}
-
-			body();
-		}
-	}
+	private void Write(Action body) => this.storeLock.Write(body);
 
 	private void CountResolvedInBackground() =>
 		_ = Task.Run(() =>
@@ -453,7 +427,7 @@ public sealed record UnseenQuery(
 	string? OwnName,
 	uint OwnHomeWorldId);
 
-public sealed class UnseenPages(SQLiteConnection connection, object gate, Func<bool> isDisposed)
+public sealed class UnseenPages(SQLiteConnection connection, StoreLock storeLock)
 {
 	private const int LockedRetries = 3;
 
@@ -468,9 +442,7 @@ public sealed class UnseenPages(SQLiteConnection connection, object gate, Func<b
 
 	public int CountNameMatches(string filter) =>
 		this.Read(
-			() => connection.ExecuteScalar<int>(
-				NameFilter.CappedCount("ResolvedCharacters"), NameFilter.CappedCountArgs(filter)),
-			0);
+			() => NameFilter.CountCapped(connection, "ResolvedCharacters", filter), 0);
 
 	public int CountMatches(UnseenQuery query, string filter) =>
 		this.ReadAttached(
@@ -575,7 +547,7 @@ public sealed class UnseenPages(SQLiteConnection connection, object gate, Func<b
 		if (query.ExcludedLodestoneIds.Count > 0)
 		{
 			sql += " AND r.LodestoneId NOT IN " +
-				$"({string.Join(", ", query.ExcludedLodestoneIds.Select(_ => "?"))})";
+				$"({SqlText.Placeholders(query.ExcludedLodestoneIds.Count)})";
 			args.AddRange(query.ExcludedLodestoneIds.Select(id => (object)(long)id));
 		}
 
@@ -589,11 +561,5 @@ public sealed class UnseenPages(SQLiteConnection connection, object gate, Func<b
 		return (sql, args.ToArray());
 	}
 
-	private T Read<T>(Func<T> body, T whenDisposed)
-	{
-		lock (gate)
-		{
-			return isDisposed() ? whenDisposed : body();
-		}
-	}
+	private T Read<T>(Func<T> body, T whenClosed) => storeLock.Read(body, whenClosed);
 }

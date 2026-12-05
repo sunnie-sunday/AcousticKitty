@@ -135,27 +135,24 @@ public sealed partial class CharacterDirectory
 			return;
 		}
 
-		lock (this.gate)
+		this.Write(() => this.connection.RunInTransaction(() =>
 		{
-			this.connection.RunInTransaction(() =>
+			foreach (var contentId in contentIds)
 			{
-				foreach (var contentId in contentIds)
+				var row = this.connection.Find<KnownCharacterRow>((long)contentId);
+				if (row?.LookupState is not ((int)NearbyLookupState.Pending
+					or (int)NearbyLookupState.NotFound
+					or (int)NearbyLookupState.AccessRestricted
+					or (int)NearbyLookupState.Error))
 				{
-					var row = this.connection.Find<KnownCharacterRow>((long)contentId);
-					if (row?.LookupState is not ((int)NearbyLookupState.Pending
-						or (int)NearbyLookupState.NotFound
-						or (int)NearbyLookupState.AccessRestricted
-						or (int)NearbyLookupState.Error))
-					{
-						continue;
-					}
-
-					row.LookupState = (int)NearbyLookupState.Pending;
-					row.DueAt = UtcTimestamp.ToStored(dueAtUtc);
-					this.connection.Update(row);
+					continue;
 				}
-			});
-		}
+
+				row.LookupState = (int)NearbyLookupState.Pending;
+				row.DueAt = UtcTimestamp.ToStored(dueAtUtc);
+				this.connection.Update(row);
+			}
+		}));
 	}
 
 	public void LowerFirstSeen(IReadOnlyList<(ulong ContentId, DateTime SeenUtc)> sightings)

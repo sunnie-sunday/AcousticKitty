@@ -17,8 +17,8 @@ internal static class DatabaseMaintenance
 	private const int VacuumFreePercent = 10;
 
 	public static void Start(
-		SQLiteConnection connection, object gate, Func<bool> isDisposed, int cacheSizeMiB,
-		bool migrated, IPluginLog log)
+		SQLiteConnection connection, StoreLock storeLock, int cacheSizeMiB, bool migrated,
+		IPluginLog log)
 	{
 		// Cache size was compared to PlayerTrack: https://github.com/kalilistic/PlayerTrack
 		connection.Execute($"PRAGMA cache_size = {-cacheSizeMiB * 1024}");
@@ -26,11 +26,11 @@ internal static class DatabaseMaintenance
 		_ = Task.Run(() =>
 		{
 			DatabaseMaintenance.Locked(
-				gate, isDisposed, log, $"{name}: vacuum failed.",
+				storeLock, log, $"{name}: vacuum failed.",
 				() => DatabaseMaintenance.Vacuum(connection, name, migrated, log));
 			DatabaseMaintenance.Locked(
-				gate, isDisposed, log, $"{name}: optimize failed.",
-				() => connection.Execute("PRAGMA optimize=0x10002"));
+				storeLock, log, $"{name}: optimize failed.",
+				() => connection.Execute("PRAGMA optimize=0x10012"));
 		});
 	}
 
@@ -53,18 +53,11 @@ internal static class DatabaseMaintenance
 			$"{name}: vacuumed {reason} in {stopwatch.ElapsedMilliseconds} ms, now {after} pages.");
 	}
 
-	private static void Locked(
-		object gate, Func<bool> isDisposed, IPluginLog log, string failure, Action body)
+	private static void Locked(StoreLock storeLock, IPluginLog log, string failure, Action body)
 	{
 		try
 		{
-			lock (gate)
-			{
-				if (!isDisposed())
-				{
-					body();
-				}
-			}
+			storeLock.Write(body);
 		}
 		catch (Exception ex)
 		{

@@ -5,8 +5,10 @@
 
 using System;
 using System.Globalization;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using Dalamud.Game.ClientState.Objects.Enums;
+using SQLite;
 using NativeCustomizeData = FFXIVClientStructs.FFXIV.Client.Game.Character.CustomizeData;
 
 namespace AcousticKitty.Common;
@@ -104,6 +106,12 @@ internal static class CustomizeEncoding
 			: string.Empty;
 }
 
+internal static class SqlText
+{
+	public static string Placeholders(int count) =>
+		string.Join(", ", Enumerable.Repeat("?", count));
+}
+
 internal static class NameFilter
 {
 	public const int CountCap = 50_000;
@@ -138,14 +146,13 @@ internal static class NameFilter
 	public static object[] EitherArgs(string filter) =>
 		[filter, filter + AfterLastPrefix, filter, filter + AfterLastPrefix];
 
-	public static string CappedCount(string table) =>
-		$"SELECT (SELECT COUNT(*) FROM (SELECT 1 FROM {table} " +
-		$"WHERE {NameFilter.FirstNameRange("")} LIMIT ?)) + " +
-		$"(SELECT COUNT(*) FROM (SELECT 1 FROM {table} " +
-		$"WHERE {NameFilter.LastNameRange("")} LIMIT ?))";
-
-	public static object[] CappedCountArgs(string filter) =>
-		[filter, filter + AfterLastPrefix, CountCap, filter, filter + AfterLastPrefix, CountCap];
+	public static int CountCapped(SQLiteConnection connection, string table, string filter) =>
+		connection.ExecuteScalar<int>(
+			$"SELECT (SELECT COUNT(*) FROM (SELECT 1 FROM {table} " +
+			$"WHERE {NameFilter.FirstNameRange("")} LIMIT ?)) + " +
+			$"(SELECT COUNT(*) FROM (SELECT 1 FROM {table} " +
+			$"WHERE {NameFilter.LastNameRange("")} LIMIT ?))",
+			filter, filter + AfterLastPrefix, CountCap, filter, filter + AfterLastPrefix, CountCap);
 
 	public static bool Collects(int matches, int offset, int limit, long rows) =>
 		matches < CountCap &&

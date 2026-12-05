@@ -27,14 +27,12 @@ public readonly record struct FreeCompanyTagSighting(
 public sealed class FreeCompanyStore
 {
 	private readonly SQLiteConnection connection;
-	private readonly object gate;
-	private readonly Func<bool> isDisposed;
+	private readonly StoreLock storeLock;
 
-	internal FreeCompanyStore(SQLiteConnection connection, object gate, Func<bool> isDisposed)
+	internal FreeCompanyStore(SQLiteConnection connection, StoreLock storeLock)
 	{
 		this.connection = connection;
-		this.gate = gate;
-		this.isDisposed = isDisposed;
+		this.storeLock = storeLock;
 		this.connection.CreateTable<FreeCompanyRow>();
 		this.connection.CreateTable<FreeCompanyTagRow>();
 	}
@@ -183,26 +181,9 @@ public sealed class FreeCompanyStore
 		return false;
 	}
 
-	private T Read<T>(Func<T> body, T whenDisposed)
-	{
-		lock (this.gate)
-		{
-			return this.isDisposed() ? whenDisposed : body();
-		}
-	}
+	private T Read<T>(Func<T> body, T whenClosed) => this.storeLock.Read(body, whenClosed);
 
-	private void Write(Action body)
-	{
-		lock (this.gate)
-		{
-			if (this.isDisposed())
-			{
-				return;
-			}
-
-			body();
-		}
-	}
+	private void Write(Action body) => this.storeLock.Write(body);
 
 	[Table("FreeCompanies")]
 	private sealed class FreeCompanyRow

@@ -39,10 +39,9 @@ public sealed partial class CharacterDirectory : IDisposable
 		$"WHERE {CharacterDirectory.QueueIndexFilter} ";
 
 	private readonly SQLiteConnection connection;
-	private readonly object gate = new();
+	private readonly StoreLock storeLock = new();
 	private readonly IPluginLog log;
 	private readonly NameHistoryStore nameHistory;
-	private bool disposed;
 
 	#region Public API
 
@@ -57,10 +56,9 @@ public sealed partial class CharacterDirectory : IDisposable
 				databasePath, MigrationRunner.CharacterCacheMigrations, log, out var migrated);
 		this.connection.CreateTable<KnownCharacterRow>();
 		CharacterDirectory.CreateQueryIndexes(this.connection);
-		this.nameHistory = new NameHistoryStore(this.connection, this.gate, () => this.disposed);
-		this.Pages = new DirectoryPages(this.connection, this.gate, () => this.disposed);
-		DatabaseMaintenance.Start(
-			this.connection, this.gate, () => this.disposed, 8, migrated, log);
+		this.nameHistory = new NameHistoryStore(this.connection, this.storeLock);
+		this.Pages = new DirectoryPages(this.connection, this.storeLock);
+		DatabaseMaintenance.Start(this.connection, this.storeLock, 8, migrated, log);
 	}
 
 	public KnownCharacter? TryGetByContentId(ulong contentId) =>
@@ -143,7 +141,7 @@ public sealed partial class CharacterDirectory : IDisposable
 				: this.connection
 					.QueryScalars<long>(
 						"SELECT LodestoneId FROM KnownCharacters WHERE LodestoneId IN " +
-						$"({string.Join(", ", lodestoneIds.Select(_ => "?"))})",
+						$"({SqlText.Placeholders(lodestoneIds.Count)})",
 						lodestoneIds.Select(id => (object)(long)id).ToArray())
 					.Select(id => (ulong)id)
 					.ToHashSet(),
@@ -300,39 +298,15 @@ public sealed partial class CharacterDirectory : IDisposable
 			.ToDictionary(
 				group => group.Key, group => (IReadOnlyList<NameHistoryEntry>)group.ToArray());
 
-	public void Dispose()
-	{
-		lock (this.gate)
-		{
-			this.disposed = true;
-			this.connection.Dispose();
-		}
-	}
+	public void Dispose() => this.storeLock.Close(this.connection.Dispose);
 
 	#endregion
 
 	#region Private Implementation
 
-	private T Read<T>(Func<T> body, T whenDisposed)
-	{
-		lock (this.gate)
-		{
-			return this.disposed ? whenDisposed : body();
-		}
-	}
+	private T Read<T>(Func<T> body, T whenClosed) => this.storeLock.Read(body, whenClosed);
 
-	private void Write(Action body)
-	{
-		lock (this.gate)
-		{
-			if (this.disposed)
-			{
-				return;
-			}
-
-			body();
-		}
-	}
+	private void Write(Action body) => this.storeLock.Write(body);
 
 	private KnownCharacter? QueryFirst(string sql, params object[] args) =>
 		this.connection
@@ -534,7 +508,7 @@ public sealed record DirectoryTier(
 	IReadOnlyCollection<ulong> ExcludedContentIds,
 	IReadOnlyCollection<ulong> ExcludedLodestoneIds);
 
-public sealed class DirectoryPages(SQLiteConnection connection, object gate, Func<bool> isDisposed)
+public sealed class DirectoryPages(SQLiteConnection connection, StoreLock storeLock)
 {
 	private const string NewestFirst = " ORDER BY LastSeenAt DESC, ContentId DESC";
 
@@ -552,9 +526,9 @@ public sealed class DirectoryPages(SQLiteConnection connection, object gate, Fun
 					? count
 					: count - connection.ExecuteScalar<int>(
 						"SELECT COUNT(*) FROM KnownCharacters WHERE (ContentId IN " +
-						$"({DirectoryPages.Placeholders(tier.ExcludedContentIds.Count)}) " +
+						$"({SqlText.Placeholders(tier.ExcludedContentIds.Count)}) " +
 						"OR LodestoneId IN " +
-						$"({DirectoryPages.Placeholders(tier.ExcludedLodestoneIds.Count)})) " +
+						$"({SqlText.Placeholders(tier.ExcludedLodestoneIds.Count)})) " +
 						$"AND +LookupState IN ({states})",
 						excluded);
 			},
@@ -562,9 +536,7 @@ public sealed class DirectoryPages(SQLiteConnection connection, object gate, Fun
 
 	public int CountNameMatches(string filter) =>
 		this.Read(
-			() => connection.ExecuteScalar<int>(
-				NameFilter.CappedCount("KnownCharacters"), NameFilter.CappedCountArgs(filter)),
-			0);
+			() => NameFilter.CountCapped(connection, "KnownCharacters", filter), 0);
 
 	public int CountMatches(DirectoryTier tier, string filter) =>
 		this.Read(
@@ -623,14 +595,14 @@ public sealed class DirectoryPages(SQLiteConnection connection, object gate, Fun
 		if (tier.ExcludedContentIds.Count > 0)
 		{
 			sql += " AND ContentId NOT IN " +
-				$"({DirectoryPages.Placeholders(tier.ExcludedContentIds.Count)})";
+				$"({SqlText.Placeholders(tier.ExcludedContentIds.Count)})";
 			args.AddRange(tier.ExcludedContentIds.Select(id => (object)(long)id));
 		}
 
 		if (tier.ExcludedLodestoneIds.Count > 0)
 		{
 			sql += " AND (LodestoneId IS NULL OR LodestoneId NOT IN " +
-				$"({DirectoryPages.Placeholders(tier.ExcludedLodestoneIds.Count)}))";
+				$"({SqlText.Placeholders(tier.ExcludedLodestoneIds.Count)}))";
 			args.AddRange(tier.ExcludedLodestoneIds.Select(id => (object)(long)id));
 		}
 
@@ -640,14 +612,5 @@ public sealed class DirectoryPages(SQLiteConnection connection, object gate, Fun
 	private static string StateList(DirectoryTier tier) =>
 		string.Join(", ", tier.States.Select(state => (int)state));
 
-	private static string Placeholders(int count) =>
-		string.Join(", ", Enumerable.Repeat("?", count));
-
-	private T Read<T>(Func<T> body, T whenDisposed)
-	{
-		lock (gate)
-		{
-			return isDisposed() ? whenDisposed : body();
-		}
-	}
+	private T Read<T>(Func<T> body, T whenClosed) => storeLock.Read(body, whenClosed);
 }

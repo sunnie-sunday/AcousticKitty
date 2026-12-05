@@ -14,14 +14,12 @@ namespace AcousticKitty.Character;
 internal sealed partial class NameHistoryStore
 {
 	private readonly SQLiteConnection connection;
-	private readonly object gate;
-	private readonly Func<bool> isDisposed;
+	private readonly StoreLock storeLock;
 
-	public NameHistoryStore(SQLiteConnection connection, object gate, Func<bool> isDisposed)
+	public NameHistoryStore(SQLiteConnection connection, StoreLock storeLock)
 	{
 		this.connection = connection;
-		this.gate = gate;
-		this.isDisposed = isDisposed;
+		this.storeLock = storeLock;
 		this.connection.CreateTable<NameHistoryRow>();
 	}
 
@@ -75,7 +73,7 @@ internal sealed partial class NameHistoryStore
 			() => this.connection
 				.Query<NameHistoryRow>(
 					"SELECT * FROM NameHistory WHERE ContentId IN " +
-					$"({string.Join(", ", contentIds.Select(_ => "?"))}) " +
+					$"({SqlText.Placeholders(contentIds.Count)}) " +
 					"ORDER BY SeenUntil DESC, Id DESC",
 					contentIds.Select(id => (object)id).ToArray())
 				.Select(row => ((ulong)row.ContentId, new NameHistoryEntry(
@@ -83,26 +81,9 @@ internal sealed partial class NameHistoryStore
 				.ToArray(),
 			Array.Empty<(ulong, NameHistoryEntry)>());
 
-	private T Read<T>(Func<T> body, T whenDisposed)
-	{
-		lock (this.gate)
-		{
-			return this.isDisposed() ? whenDisposed : body();
-		}
-	}
+	private T Read<T>(Func<T> body, T whenClosed) => this.storeLock.Read(body, whenClosed);
 
-	private void Write(Action body)
-	{
-		lock (this.gate)
-		{
-			if (this.isDisposed())
-			{
-				return;
-			}
-
-			body();
-		}
-	}
+	private void Write(Action body) => this.storeLock.Write(body);
 
 	[Table("NameHistory")]
 	private sealed class NameHistoryRow
