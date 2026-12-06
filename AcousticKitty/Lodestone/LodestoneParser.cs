@@ -293,7 +293,7 @@ public static class LodestoneParser
 
 	private static bool IsProfilePrivate(HtmlNode root)
 	{
-		var xpath = $"//p[{HasClass("parts__zero")} and contains(text(), \"profile is private\")]";
+		var xpath = $"//p[{HasClass("parts__zero")} and contains(normalize-space(.), \"profile is private\")]";
 		return root.SelectSingleNode(xpath) != null;
 	}
 

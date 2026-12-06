@@ -68,21 +68,16 @@ public sealed class LodestoneClient(IPluginLog log)
 		"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +
 		"Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0";
 
-	private static readonly TimeSpan MaintenanceBackoff = TimeSpan.FromMinutes(5);
-	private static readonly TimeSpan InitialBackoff = TimeSpan.FromSeconds(30);
-	private static readonly TimeSpan MaxBackoff = TimeSpan.FromMinutes(5);
-
 	private readonly RateLimiter profileRateLimiter = new(TimeSpan.FromSeconds(1));
 	private readonly RateLimiter rosterRateLimiter = new(TimeSpan.FromSeconds(1));
 	private readonly RateLimiter avatarRateLimiter = new(TimeSpan.FromMilliseconds(20));
 
+	private readonly RequestPause pagePause = new();
+	private readonly RequestPause avatarPause = new();
+
 	private readonly object clientGate = new();
-	private readonly object backoffGate = new();
 
 	private HttpClient? cachedClient;
-
-	private DateTime pausedUntilUtc = DateTime.MinValue;
-	private TimeSpan nextBackoff = InitialBackoff;
 
 	#region Endpoints
 
@@ -195,21 +190,24 @@ public sealed class LodestoneClient(IPluginLog log)
 		bool highPriority,
 		CancellationToken cancellationToken)
 	{
-		await this.avatarRateLimiter.WaitAsync(highPriority, cancellationToken).ConfigureAwait(false);
-
-		var client = this.GetOrCreateHttpClient();
-		using var response = await client.GetAsync(avatarUrl, cancellationToken).ConfigureAwait(false);
-		response.EnsureSuccessStatusCode();
-		return await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
-	}
-
-	public async Task WaitUntilAvailableAsync(CancellationToken cancellationToken)
-	{
-		while (this.GetPauseRemaining() is var remaining && remaining > TimeSpan.Zero)
+		await this.WaitForRequestSlotAsync(
+				this.avatarPause, this.avatarRateLimiter, highPriority, cancellationToken)
+			.ConfigureAwait(false);
+		try
 		{
-			await Task.Delay(remaining, cancellationToken).ConfigureAwait(false);
+			var bytes = await this.SendForBytesAsync(avatarUrl, cancellationToken).ConfigureAwait(false);
+			this.avatarPause.Reset();
+			return bytes;
+		}
+		catch (LodestoneUnavailableException ex)
+		{
+			this.Pause(this.avatarPause, "avatar", ex);
+			throw;
 		}
 	}
+
+	public Task WaitUntilAvailableAsync(CancellationToken cancellationToken) =>
+		this.pagePause.WaitAsync(cancellationToken);
 
 	#endregion
 
@@ -228,81 +226,42 @@ public sealed class LodestoneClient(IPluginLog log)
 		string url, RateLimiter rateLimiter, CancellationToken cancellationToken,
 		bool highPriority = true)
 	{
-		await this.WaitForRequestSlotAsync(rateLimiter, highPriority, cancellationToken)
+		await this.WaitForRequestSlotAsync(
+				this.pagePause, rateLimiter, highPriority, cancellationToken)
 			.ConfigureAwait(false);
 		try
 		{
 			var body = await this.SendAsync(url, cancellationToken).ConfigureAwait(false);
-			this.ResetBackoff();
+			this.pagePause.Reset();
 			return body;
 		}
 		catch (LodestoneUnavailableException ex)
 		{
-			this.PauseRequests(ex);
+			this.Pause(this.pagePause, "Lodestone", ex);
 			throw;
 		}
 	}
 
 	private async Task WaitForRequestSlotAsync(
-		RateLimiter rateLimiter, bool highPriority, CancellationToken cancellationToken)
+		RequestPause pause, RateLimiter rateLimiter, bool highPriority,
+		CancellationToken cancellationToken)
 	{
 		while (true)
 		{
-			var remaining = this.GetPauseRemaining();
-			if (remaining > TimeSpan.Zero)
-			{
-				await Task.Delay(remaining, cancellationToken).ConfigureAwait(false);
-				continue;
-			}
-
+			await pause.WaitAsync(cancellationToken).ConfigureAwait(false);
 			await rateLimiter.WaitAsync(highPriority, cancellationToken).ConfigureAwait(false);
-			if (this.GetPauseRemaining() <= TimeSpan.Zero)
+			if (pause.Remaining <= TimeSpan.Zero)
 			{
 				return;
 			}
 		}
 	}
 
-	private TimeSpan GetPauseRemaining()
+	private void Pause(RequestPause pause, string requests, LodestoneUnavailableException ex)
 	{
-		lock (this.backoffGate)
+		if (pause.Start(ex) is { } delay)
 		{
-			return this.pausedUntilUtc - DateTime.UtcNow;
-		}
-	}
-
-	private void PauseRequests(LodestoneUnavailableException ex)
-	{
-		TimeSpan delay;
-		lock (this.backoffGate)
-		{
-			var now = DateTime.UtcNow;
-			if (now < this.pausedUntilUtc)
-			{
-				return;
-			}
-
-			delay = ex.RetryAfter ?? (ex is LodestoneMaintenanceException
-				? MaintenanceBackoff
-				: this.nextBackoff);
-			if (ex.RetryAfter == null && ex is not LodestoneMaintenanceException)
-			{
-				var doubled = this.nextBackoff * 2;
-				this.nextBackoff = doubled < MaxBackoff ? doubled : MaxBackoff;
-			}
-
-			this.pausedUntilUtc = now + delay;
-		}
-
-		log.Warning(
-			$"Pausing Lodestone requests for {delay.TotalSeconds:0} s: {ex.Message}");
-	}
-
-	private void ResetBackoff()
-	{
-		lock (this.backoffGate)
-		{
-			this.nextBackoff = InitialBackoff;
+			log.Warning($"Pausing {requests} requests for {delay.TotalSeconds:0} s: {ex.Message}");
 		}
 	}
 
@@ -332,6 +291,22 @@ public sealed class LodestoneClient(IPluginLog log)
 				$"Lodestone GET {url} -> {(int)response.StatusCode} {response.ReasonPhrase} " +
 				$"({stopwatch.ElapsedMilliseconds} ms)");
 		}
+	}
+
+	private async Task<byte[]> SendForBytesAsync(string url, CancellationToken cancellationToken)
+	{
+		var client = this.GetOrCreateHttpClient();
+		using var response = await LodestoneClient
+			.WithNetworkErrorsAsUnavailableAsync(
+				() => client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken),
+				cancellationToken)
+			.ConfigureAwait(false);
+		var bytes = await LodestoneClient
+			.WithNetworkErrorsAsUnavailableAsync(
+				() => response.Content.ReadAsByteArrayAsync(cancellationToken), cancellationToken)
+			.ConfigureAwait(false);
+		LodestoneClient.ThrowIfFailed(response, string.Empty);
+		return bytes;
 	}
 
 	private static async Task<T> WithNetworkErrorsAsUnavailableAsync<T>(

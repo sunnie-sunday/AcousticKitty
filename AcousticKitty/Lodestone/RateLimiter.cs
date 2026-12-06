@@ -44,9 +44,8 @@ public sealed class RateLimiter(TimeSpan interval)
 			TaskCompletionSource? next;
 			lock (this.gate)
 			{
-				next = this.highPriorityQueue.Count > 0 ? this.highPriorityQueue.Dequeue()
-					: this.lowPriorityQueue.Count > 0 ? this.lowPriorityQueue.Dequeue()
-					: null;
+				next = RateLimiter.TakeWaiting(this.highPriorityQueue) ??
+					RateLimiter.TakeWaiting(this.lowPriorityQueue);
 				if (next == null)
 				{
 					this.pumping = false;
@@ -60,8 +59,23 @@ public sealed class RateLimiter(TimeSpan interval)
 				await Task.Delay(remaining).ConfigureAwait(false);
 			}
 
-			this.lastCompletedUtc = DateTime.UtcNow;
-			next.TrySetResult();
+			if (next.TrySetResult())
+			{
+				this.lastCompletedUtc = DateTime.UtcNow;
+			}
 		}
+	}
+
+	private static TaskCompletionSource? TakeWaiting(Queue<TaskCompletionSource> queue)
+	{
+		while (queue.TryDequeue(out var waiter))
+		{
+			if (!waiter.Task.IsCompleted)
+			{
+				return waiter;
+			}
+		}
+
+		return null;
 	}
 }

@@ -81,11 +81,11 @@ public sealed class AvatarTextureCache(ILodestoneClient client, ITextureProvider
 		string url,
 		CancellationToken cancellationToken)
 	{
+		var bytes = await client
+			.GetAvatarBytesAsync(url, highPriority: true, cancellationToken)
+			.ConfigureAwait(false);
 		try
 		{
-			var bytes = await client
-				.GetAvatarBytesAsync(url, highPriority: true, cancellationToken)
-				.ConfigureAwait(false);
 			return await textureProvider
 				.CreateFromImageAsync(bytes, url, cancellationToken)
 				.ConfigureAwait(false);
@@ -109,16 +109,17 @@ public sealed class AvatarTextureCache(ILodestoneClient client, ITextureProvider
 				{
 					var stillCurrent = this.cache.TryGetValue(url, out var current) && current.Task == task;
 
-					if (completed.Status == TaskStatus.RanToCompletion && completed.Result != null)
+					if (completed.Status == TaskStatus.RanToCompletion)
 					{
 						if (!stillCurrent)
 						{
-							completed.Result.Dispose();
+							completed.Result?.Dispose();
 						}
 
 						return;
 					}
 
+					_ = completed.Exception;
 					if (stillCurrent)
 					{
 						this.cache.Remove(url);
