@@ -14,14 +14,12 @@ namespace AcousticKitty.Character;
 internal sealed partial class NameHistoryStore
 {
 	private readonly SQLiteConnection connection;
-	private readonly object gate;
-	private readonly Func<bool> isDisposed;
+	private readonly StoreLock storeLock;
 
-	public NameHistoryStore(SQLiteConnection connection, object gate, Func<bool> isDisposed)
+	public NameHistoryStore(SQLiteConnection connection, StoreLock storeLock)
 	{
 		this.connection = connection;
-		this.gate = gate;
-		this.isDisposed = isDisposed;
+		this.storeLock = storeLock;
 		this.connection.CreateTable<NameHistoryRow>();
 	}
 
@@ -32,18 +30,19 @@ internal sealed partial class NameHistoryStore
 			ContentId = (long)contentId,
 			Name = name,
 			HomeWorldName = homeWorldName,
-			SeenUntilUtc = UtcTimestamp.Format(seenUntilUtc),
+			SeenUntil = UtcTimestamp.ToStored(seenUntilUtc),
 		}));
 
 	public void RecordPastName(
 		ulong contentId, string name, string homeWorldName, DateTime seenUntilUtc) =>
 		this.Write(() =>
 		{
-			var seenUntil = UtcTimestamp.Format(seenUntilUtc);
-			var existing = this.connection.Table<NameHistoryRow>()
-				.Where(row => row.ContentId == (long)contentId && row.Name == name &&
-					row.HomeWorldName == homeWorldName)
-				.OrderByDescending(row => row.Id)
+			var seenUntil = UtcTimestamp.ToStored(seenUntilUtc);
+			var existing = this.connection
+				.Query<NameHistoryRow>(
+					"SELECT * FROM NameHistory WHERE ContentId = ? AND Name = ? " +
+					"AND HomeWorldName = ? ORDER BY Id DESC LIMIT 1",
+					(long)contentId, name, homeWorldName)
 				.FirstOrDefault();
 			if (existing == null)
 			{
@@ -52,61 +51,39 @@ internal sealed partial class NameHistoryStore
 					ContentId = (long)contentId,
 					Name = name,
 					HomeWorldName = homeWorldName,
-					SeenUntilUtc = seenUntil,
+					SeenUntil = seenUntil,
 				});
 			}
-			else if (string.CompareOrdinal(existing.SeenUntilUtc, seenUntil) < 0)
+			else if (existing.SeenUntil < seenUntil)
 			{
-				existing.SeenUntilUtc = seenUntil;
+				existing.SeenUntil = seenUntil;
 				this.connection.Update(existing);
 			}
 		});
 
 	public IReadOnlyList<string> GetHistoryWorldNames(ulong contentId) =>
 		this.Read<IReadOnlyList<string>>(
-			() => this.connection.Table<NameHistoryRow>()
-				.Where(row => row.ContentId == (long)contentId)
-				.Select(row => row.HomeWorldName)
-				.ToList(),
+			() => this.connection.QueryScalars<string>(
+				"SELECT HomeWorldName FROM NameHistory WHERE ContentId = ?", (long)contentId),
 			Array.Empty<string>());
 
 	public IReadOnlyList<(ulong ContentId, NameHistoryEntry Entry)> GetNameHistories(
 		IReadOnlyList<long> contentIds) =>
 		this.Read<IReadOnlyList<(ulong ContentId, NameHistoryEntry Entry)>>(
-			() => this.connection.Table<NameHistoryRow>()
-				.Where(row => contentIds.Contains(row.ContentId))
-				.OrderByDescending(row => row.SeenUntilUtc)
-				.ThenByDescending(row => row.Id)
-				.ToList()
+			() => this.connection
+				.Query<NameHistoryRow>(
+					"SELECT * FROM NameHistory WHERE ContentId IN " +
+					$"({SqlText.Placeholders(contentIds.Count)}) " +
+					"ORDER BY SeenUntil DESC, Id DESC",
+					contentIds.Select(id => (object)id).ToArray())
 				.Select(row => ((ulong)row.ContentId, new NameHistoryEntry(
-					row.Name, row.HomeWorldName, UtcTimestamp.Parse(row.SeenUntilUtc))))
+					row.Name, row.HomeWorldName, UtcTimestamp.FromStored(row.SeenUntil))))
 				.ToArray(),
 			Array.Empty<(ulong, NameHistoryEntry)>());
 
-	public void DeleteForContentIds(IReadOnlyList<long> contentIds) =>
-		this.Write(() =>
-			this.connection.Table<NameHistoryRow>().Delete(row => contentIds.Contains(row.ContentId)));
+	private T Read<T>(Func<T> body, T whenClosed) => this.storeLock.Read(body, whenClosed);
 
-	private T Read<T>(Func<T> body, T whenDisposed)
-	{
-		lock (this.gate)
-		{
-			return this.isDisposed() ? whenDisposed : body();
-		}
-	}
-
-	private void Write(Action body)
-	{
-		lock (this.gate)
-		{
-			if (this.isDisposed())
-			{
-				return;
-			}
-
-			body();
-		}
-	}
+	private void Write(Action body) => this.storeLock.Write(body);
 
 	[Table("NameHistory")]
 	private sealed class NameHistoryRow
@@ -119,6 +96,6 @@ internal sealed partial class NameHistoryStore
 		public long ContentId { get; set; }
 		public string Name { get; set; } = string.Empty;
 		public string HomeWorldName { get; set; } = string.Empty;
-		public string SeenUntilUtc { get; set; } = string.Empty;
+		public long SeenUntil { get; set; }
 	}
 }

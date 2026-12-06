@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using System.Threading.Tasks;
+using AcousticKitty.Common;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility.Raii;
 
@@ -45,9 +46,12 @@ internal static class PagedList
 		PagedList.DrawPager(ref page, totalPages, idSuffix);
 	}
 
-	public static void DrawPager(ref int page, int totalPages, string idSuffix)
+	public static void DrawPager(ref int page, int totalPages, string idSuffix) =>
+		PagedList.DrawPager(ref page, totalPages, page < totalPages - 1, idSuffix);
+
+	public static void DrawPager(ref int page, int? totalPages, bool hasNext, string idSuffix)
 	{
-		var pageLabel = $"Page {page + 1} / {totalPages}";
+		var pageLabel = totalPages is { } total ? $"Page {page + 1} / {total}" : $"Page {page + 1}";
 		var style = ImGui.GetStyle();
 		var previousWidth = RightAlignedButton.MeasureButtonWidth("Previous");
 		var nextWidth = RightAlignedButton.MeasureButtonWidth("Next");
@@ -70,7 +74,7 @@ internal static class PagedList
 		ImGui.SameLine();
 		ImGui.TextUnformatted(pageLabel);
 		ImGui.SameLine();
-		using (ImRaii.Disabled(page >= totalPages - 1))
+		using (ImRaii.Disabled(!hasNext))
 		{
 			if (ImGui.Button($"Next##{idSuffix}Next"))
 			{
@@ -199,18 +203,7 @@ internal sealed class FilterCache<T>
 	private static IReadOnlyList<T> RunFilter(
 		IReadOnlyList<T> searchBase, string filterText, Func<T, string> nameSelector) =>
 		searchBase
-			.Where(item => FilterCache<T>.MatchesEitherNamePart(nameSelector(item), filterText))
+			.Where(item => NameFilter.Matches(nameSelector(item), filterText))
 			.ToArray();
 
-	private static bool MatchesEitherNamePart(string fullName, string filter)
-	{
-		if (fullName.AsSpan().StartsWith(filter, StringComparison.OrdinalIgnoreCase))
-		{
-			return true;
-		}
-
-		var spaceIndex = fullName.IndexOf(' ');
-		return spaceIndex >= 0 &&
-			fullName.AsSpan(spaceIndex + 1).StartsWith(filter, StringComparison.OrdinalIgnoreCase);
-	}
 }

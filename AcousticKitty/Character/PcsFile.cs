@@ -128,34 +128,53 @@ internal sealed class PcsFileException(string message) : Exception(message);
 
 public sealed partial class CharacterDirectory
 {
-	public void PrioritizeForLookup(IReadOnlyList<ulong> contentIds, DateTime priorityAtUtc)
+	public void PrioritizeForLookup(IReadOnlyList<ulong> contentIds, DateTime dueAtUtc)
 	{
 		if (contentIds.Count == 0)
 		{
 			return;
 		}
 
-		lock (this.gate)
+		this.Write(() => this.connection.RunInTransaction(() =>
 		{
-			this.connection.RunInTransaction(() =>
+			foreach (var contentId in contentIds)
 			{
-				foreach (var contentId in contentIds)
+				var row = this.connection.Find<KnownCharacterRow>((long)contentId);
+				if (row?.LookupState is not ((int)NearbyLookupState.Pending
+					or (int)NearbyLookupState.NotFound
+					or (int)NearbyLookupState.AccessRestricted
+					or (int)NearbyLookupState.Error))
 				{
-					var row = this.connection.Find<KnownCharacterRow>((long)contentId);
-					if (row?.LookupState is not ((int)NearbyLookupState.Pending
-						or (int)NearbyLookupState.NotFound
-						or (int)NearbyLookupState.AccessRestricted
-						or (int)NearbyLookupState.Error))
-					{
-						continue;
-					}
+					continue;
+				}
 
-					row.LookupState = (int)NearbyLookupState.Pending;
-					row.PriorityAtUtc = UtcTimestamp.Format(priorityAtUtc);
+				row.LookupState = (int)NearbyLookupState.Pending;
+				row.DueAt = UtcTimestamp.ToStored(dueAtUtc);
+				this.connection.Update(row);
+			}
+		}));
+	}
+
+	public void LowerFirstSeen(IReadOnlyList<(ulong ContentId, DateTime SeenUtc)> sightings)
+	{
+		if (sightings.Count == 0)
+		{
+			return;
+		}
+
+		this.Write(() => this.connection.RunInTransaction(() =>
+		{
+			foreach (var group in sightings.GroupBy(sighting => sighting.ContentId))
+			{
+				var row = this.connection.Find<KnownCharacterRow>((long)group.Key);
+				var firstSeenAt = UtcTimestamp.ToStored(group.Min(sighting => sighting.SeenUtc));
+				if (row != null && firstSeenAt < row.FirstSeenAt)
+				{
+					row.FirstSeenAt = firstSeenAt;
 					this.connection.Update(row);
 				}
-			});
-		}
+			}
+		}));
 	}
 }
 
@@ -178,8 +197,7 @@ public sealed partial class NearbyCharactersService
 		var rows = newer.Select(item =>
 		{
 			this.RecordRenameIfChanged(item.Data);
-			var nameWorldKey = CharacterKey.Build(item.Data.Name, item.Data.HomeWorldId);
-			return (item.Data.ContentId, nameWorldKey, item.Data, item.TimeSeenUtc,
+			return (item.Data, item.TimeSeenUtc,
 				GameDataResolver.IsFreeCompanyTagShown(this.dataManager, item.Data));
 		}).ToArray();
 
@@ -190,7 +208,10 @@ public sealed partial class NearbyCharactersService
 			this.HandleNameReuseIfDetected(item.Data, item.TimeSeenUtc);
 		}
 
-		foreach (var item in imported.Where(item => !newer.Contains(item)))
+		var older = imported.Where(item => !newer.Contains(item)).ToArray();
+		this.characterDirectory.LowerFirstSeen(
+			older.Select(item => (item.Data.ContentId, item.TimeSeenUtc)).ToArray());
+		foreach (var item in older)
 		{
 			this.RecordPastName(item);
 		}
@@ -219,7 +240,6 @@ public sealed partial class NearbyCharactersService
 
 		this.lastQueueRebuildUtc = DateTime.MinValue;
 		this.RebuildQueueSnapshot();
-		this.RunPeriodicUpkeepIfDue();
 
 		if (this.configuration.NearbySearchMode == NearbySearchMode.Auto)
 		{

@@ -10,7 +10,10 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
+using System.Threading.Tasks;
 using AcousticKitty.Common;
+using AcousticKitty.Migrations;
+using Dalamud.Plugin.Services;
 using SQLite;
 
 namespace AcousticKitty.Lodestone;
@@ -19,109 +22,82 @@ public sealed partial class LodestoneCache : IDisposable
 {
 	private const int BulkQueryBatchSize = 500;
 
+	internal const string EntryColumns =
+		"r.LodestoneId, r.Name, r.HomeWorldId, r.ResolvedAt, r.ProfileFetchedAt, " +
+		"r.AvatarUrlHash, r.FcN, f.Name AS FreeCompanyName, " +
+		"f.LastRosterFetchedAt AS RosterFetchedAt, f.DisbandedAt";
+
+	private static readonly string SelectEntries =
+		$"SELECT {EntryColumns} {LodestoneCache.EntriesFrom(string.Empty)}";
+
 	private readonly SQLiteConnection connection;
-	private readonly object gate = new();
-	private bool disposed;
+	private readonly StoreLock storeLock = new();
+	private readonly IPluginLog log;
+	private long? resolvedCount;
 
 	#region Public API
 
-	public LodestoneCache(string pluginConfigDirectory)
+	public LodestoneCache(string pluginConfigDirectory, IPluginLog log)
 	{
+		this.log = log;
 		Directory.CreateDirectory(pluginConfigDirectory);
 		var databasePath = Path.Combine(pluginConfigDirectory, "lodestone-cache.db3");
 
-		this.connection = new SQLiteConnection(databasePath);
+		this.connection =
+			MigrationRunner.OpenStore(
+				databasePath, MigrationRunner.LodestoneCacheMigrations, log, out var migrated);
 		this.connection.CreateTable<ResolvedCharacterRow>();
-		this.connection.CreateTable<CachedProfileRow>();
+		this.connection.Execute(
+			"CREATE TABLE IF NOT EXISTS \"LodestoneNames\" (" +
+			"\"LodestoneId\" integer not null, \"Name\" varchar collate NOCASE not null, " +
+			"\"HomeWorldId\" integer not null, \"SeenUntil\" integer not null, " +
+			"primary key (\"LodestoneId\", \"Name\", \"HomeWorldId\")) WITHOUT ROWID");
 		this.connection.CreateTable<PinnedProfileRow>();
-		DatabaseVacuum.RunInBackground(this.connection, this.gate, () => this.disposed);
+		this.connection.Execute(
+			"CREATE INDEX IF NOT EXISTS ResolvedCharacters_LastName " +
+			"ON ResolvedCharacters (substr(Name, instr(Name, ' ') + 1) COLLATE NOCASE)");
+		this.FreeCompanies = new FreeCompanyStore(this.connection, this.storeLock);
+		DatabaseMaintenance.Start(this.connection, this.storeLock, 32, migrated, log);
+		this.Unseen = new UnseenPages(this.connection, this.storeLock);
+		this.CountResolvedInBackground();
 	}
 
-	public ulong? TryGetResolvedId(string key) =>
-		this.Read<ulong?>(
-			() =>
-			{
-				var row = this.connection.Find<ResolvedCharacterRow>(key);
-				return row != null ? (ulong)row.LodestoneId : null;
-			},
-			null);
+	public FreeCompanyStore FreeCompanies { get; }
 
-	public string? TryGetResolvedAvatarUrlHash(string key) =>
-		this.Read<string?>(
-			() => this.connection.Find<ResolvedCharacterRow>(key)?.AvatarUrlHash,
-			null);
+	public UnseenPages Unseen { get; }
 
-	public ResolvedCharacterEntry? TryGetResolved(string key) =>
-		this.Read<ResolvedCharacterEntry?>(
-			() =>
-			{
-				var row = this.connection.Find<ResolvedCharacterRow>(key);
-				return row == null ? null : new ResolvedCharacterEntry(
-					row.Key, row.Name, (uint)row.HomeWorldId, (ulong)row.LodestoneId,
-					UtcTimestamp.Parse(row.ResolvedAtUtc), row.AvatarUrlHash,
-					row.FreeCompanyId.HasValue ? (ulong)row.FreeCompanyId.Value : null,
-					row.FreeCompanyName);
-			},
-			null);
+	public long? ResolvedCount => this.Read(() => this.resolvedCount, null);
 
-	public void DeleteCharacters(IEnumerable<string> keys)
-	{
-		var keyList = keys.ToList();
-		if (keyList.Count == 0)
-		{
-			return;
-		}
+	public ResolvedCharacterEntry? TryGetById(ulong lodestoneId) =>
+		this.GetResolvedForLodestoneIds([lodestoneId]).FirstOrDefault();
 
-		this.Write(() => this.connection.RunInTransaction(() =>
-		{
-			foreach (var chunk in keyList.Chunk(BulkQueryBatchSize))
-			{
-				var chunkKeys = chunk.ToList();
-				this.connection.Table<ResolvedCharacterRow>().Delete(row => chunkKeys.Contains(row.Key));
-				this.connection.Table<CachedProfileRow>().Delete(row => chunkKeys.Contains(row.Key));
-			}
-		}));
-	}
+	public IReadOnlyList<ulong> FindIdsByName(string name, uint homeWorldId) =>
+		this.Read<IReadOnlyList<ulong>>(
+			() => this.connection
+				.QueryScalars<long>(
+					"SELECT LodestoneId FROM ResolvedCharacters " +
+					"WHERE Name = ? AND HomeWorldId = ? ORDER BY ResolvedAt DESC, LodestoneId DESC",
+					name, (long)homeWorldId)
+				.Select(id => (ulong)id)
+				.ToArray(),
+			Array.Empty<ulong>());
+
+	public IReadOnlyList<ResolvedCharacterEntry> FindByNames(
+		IEnumerable<(string Name, uint HomeWorldId)> names) =>
+		names.Distinct().Chunk(BulkQueryBatchSize)
+			.SelectMany(chunk => this.Read(
+				() => this.connection
+					.Query<EntryRow>(
+						LodestoneCache.SelectEntries + "WHERE (r.Name, r.HomeWorldId) IN " +
+						$"(VALUES {string.Join(", ", chunk.Select(_ => "(?, ?)"))})",
+						chunk.SelectMany(pair => new object[] { pair.Name, (long)pair.HomeWorldId })
+							.ToArray())
+					.Select(LodestoneCache.ToEntry)
+					.ToArray(),
+				Array.Empty<ResolvedCharacterEntry>()))
+			.ToArray();
 
 	public void SaveResolvedId(
-		string key,
-		ulong lodestoneId,
-		string name,
-		uint homeWorldId,
-		DateTime resolvedAtUtc,
-		string? avatarUrlHash = null,
-		ulong? freeCompanyId = null,
-		string? freeCompanyName = null,
-		bool freeCompanyKnown = false) =>
-		this.Write(() => this.UpsertResolvedRow(
-			key, lodestoneId, name, homeWorldId, resolvedAtUtc, avatarUrlHash, freeCompanyId,
-			freeCompanyName, freeCompanyKnown));
-
-	public void SaveResolvedIds(
-		IReadOnlyList<(
-			string Key, ulong LodestoneId, string Name, uint HomeWorldId, DateTime ResolvedAtUtc,
-			string? AvatarUrlHash, ulong? FreeCompanyId, string? FreeCompanyName)> updates,
-		bool freeCompanyKnown)
-	{
-		if (updates.Count == 0)
-		{
-			return;
-		}
-
-		this.Write(() => this.connection.RunInTransaction(() =>
-		{
-			foreach (var update in updates)
-			{
-				this.UpsertResolvedRow(
-					update.Key, update.LodestoneId, update.Name, update.HomeWorldId,
-					update.ResolvedAtUtc, update.AvatarUrlHash, update.FreeCompanyId,
-					update.FreeCompanyName, freeCompanyKnown);
-			}
-		}));
-	}
-
-	private void UpsertResolvedRow(
-		string key,
 		ulong lodestoneId,
 		string name,
 		uint homeWorldId,
@@ -129,255 +105,66 @@ public sealed partial class LodestoneCache : IDisposable
 		string? avatarUrlHash,
 		ulong? freeCompanyId,
 		string? freeCompanyName,
+		bool freeCompanyKnown) =>
+		this.Write(() => this.connection.RunInTransaction(() => this.Upsert(
+			lodestoneId, name, homeWorldId, resolvedAtUtc, avatarUrlHash, freeCompanyId,
+			freeCompanyName, freeCompanyKnown, profileFetchedAtUtc: null)));
+
+	public void SaveResolvedIds(IReadOnlyList<MemberListEntry> entries, DateTime resolvedAtUtc,
 		bool freeCompanyKnown)
 	{
-		var existing = this.connection.Find<ResolvedCharacterRow>(key);
-		var row = existing ?? new ResolvedCharacterRow { Key = key };
-		row.LodestoneId = (long)lodestoneId;
-		row.Name = name;
-		row.HomeWorldId = homeWorldId;
-		row.ResolvedAtUtc = UtcTimestamp.Format(resolvedAtUtc);
-		row.AvatarUrlHash = avatarUrlHash ?? row.AvatarUrlHash;
-		var freeCompanyOnWorld = freeCompanyId is not { } incomingId ||
-			FreeCompanyIds.HomeWorldId(incomingId) == homeWorldId;
-		if (freeCompanyKnown && freeCompanyId == null)
-		{
-			row.FreeCompanyId = null;
-			row.FreeCompanyName = null;
-		}
-		else if (freeCompanyOnWorld)
-		{
-			row.FreeCompanyId =
-				freeCompanyId.HasValue ? (long)freeCompanyId.Value : row.FreeCompanyId;
-			row.FreeCompanyName = freeCompanyName ?? row.FreeCompanyName;
-		}
-
-		LodestoneCache.ClearFreeCompanyIfOffWorld(row, homeWorldId);
-
-		if (existing == null)
-		{
-			this.connection.Insert(row);
-		}
-		else
-		{
-			this.connection.Update(row);
-		}
-	}
-
-	private static void ClearFreeCompanyIfOffWorld(ResolvedCharacterRow row, uint homeWorldId)
-	{
-		if (row.FreeCompanyId is { } freeCompanyId &&
-			FreeCompanyIds.HomeWorldId((ulong)freeCompanyId) != homeWorldId)
-		{
-			row.FreeCompanyId = null;
-			row.FreeCompanyName = null;
-		}
-	}
-
-	public void RenameCharacter(
-		string oldKey, string newKey, string newName, uint newHomeWorldId, ulong lodestoneId)
-	{
-		if (oldKey == newKey)
+		if (entries.Count == 0)
 		{
 			return;
 		}
 
 		this.Write(() => this.connection.RunInTransaction(() =>
 		{
-			KeyedRowMigration.Migrate<ResolvedCharacterRow>(
-				this.connection, oldKey, newKey, row => row.LodestoneId == (long)lodestoneId,
-				row =>
-				{
-					row.Key = newKey;
-					row.Name = newName;
-					row.HomeWorldId = newHomeWorldId;
-					LodestoneCache.ClearFreeCompanyIfOffWorld(row, newHomeWorldId);
-				});
-			KeyedRowMigration.Migrate<CachedProfileRow>(
-				this.connection, oldKey, newKey,
-				row => JsonSerializer.Deserialize<LodestoneProfile>(row.ProfileJson)?.LodestoneId ==
-					lodestoneId,
-				row => row.Key = newKey);
+			foreach (var entry in entries)
+			{
+				this.Upsert(
+					entry.CharacterId, entry.Name, entry.HomeWorldId, resolvedAtUtc,
+					entry.AvatarUrlHash, entry.FreeCompanyId, entry.FreeCompanyName,
+					freeCompanyKnown, profileFetchedAtUtc: null);
+			}
 		}));
 	}
 
-	public (LodestoneProfile Profile, DateTime FetchedAtUtc)? TryGetCachedProfile(string key) =>
-		this.Read<(LodestoneProfile Profile, DateTime FetchedAtUtc)?>(
-			() =>
-			{
-				var row = this.connection.Find<CachedProfileRow>(key);
-				if (row == null)
-				{
-					return null;
-				}
-
-				var profile = JsonSerializer.Deserialize<LodestoneProfile>(row.ProfileJson);
-				if (profile == null)
-				{
-					return null;
-				}
-
-				return (profile, UtcTimestamp.Parse(row.FetchedAtUtc));
-			},
-			null);
-
-	public (LodestoneProfile? Profile, DateTime? FetchedAtUtc) ResolveProfileOrPartial(string key, bool isPrivate)
-	{
-		var cached = this.TryGetCachedProfile(key);
-		if (cached != null)
-		{
-			return (cached.Value.Profile, cached.Value.FetchedAtUtc);
-		}
-
-		var resolved = this.TryGetResolved(key);
-		return resolved != null
-			? (LodestoneProfile.BuildPartial(
-				resolved.LodestoneId, resolved.Name, resolved.HomeWorldId, resolved.AvatarUrlHash,
-				resolved.FreeCompanyId, resolved.FreeCompanyName, isPrivate), null)
-			: (null, null);
-	}
-
-	public bool SaveCachedProfile(string key, LodestoneProfile profile, DateTime fetchedAtUtc) =>
-		this.Read(
-			() =>
-			{
-				var existing = this.connection.Find<CachedProfileRow>(key);
-				var previous = existing != null
-					? JsonSerializer.Deserialize<LodestoneProfile>(existing.ProfileJson)
-					: null;
-				if (previous != null && ProfileRegressionGuard.IsRegression(profile, previous))
-				{
-					return false;
-				}
-
-				this.connection.InsertOrReplace(new CachedProfileRow
-				{
-					Key = key,
-					ProfileJson = JsonSerializer.Serialize(profile),
-					FetchedAtUtc = UtcTimestamp.Format(fetchedAtUtc),
-				});
-				return true;
-			},
-			false);
-
-	public IReadOnlyList<CachedProfileEntry> GetAllCachedProfiles() =>
-		this.Read<IReadOnlyList<CachedProfileEntry>>(
-			() =>
-			{
-				var result = new List<CachedProfileEntry>();
-				foreach (var row in this.connection.Table<CachedProfileRow>())
-				{
-					var json = row.ProfileJson;
-					var profile = new Lazy<LodestoneProfile>(
-						() => JsonSerializer.Deserialize<LodestoneProfile>(json)!, LazyThreadSafetyMode.None);
-					result.Add(new CachedProfileEntry(row.Key, profile, UtcTimestamp.Parse(row.FetchedAtUtc)));
-				}
-
-				return result;
-			},
-			Array.Empty<CachedProfileEntry>());
-
-	public int CountResolved() =>
-		this.Read(() => this.connection.Table<ResolvedCharacterRow>().Count(), 0);
-
-	public IReadOnlyList<ResolvedCharacterEntry> GetAllResolved() =>
-		this.Read<IReadOnlyList<ResolvedCharacterEntry>>(
-			() => this.connection.Table<ResolvedCharacterRow>()
-				.Select(row => new ResolvedCharacterEntry(
-					row.Key, row.Name, (uint)row.HomeWorldId, (ulong)row.LodestoneId,
-					UtcTimestamp.Parse(row.ResolvedAtUtc), row.AvatarUrlHash,
-					row.FreeCompanyId.HasValue ? (ulong)row.FreeCompanyId.Value : null,
-					row.FreeCompanyName))
-				.ToArray(),
-			Array.Empty<ResolvedCharacterEntry>());
-
-	public IReadOnlyList<CachedProfileEntry> GetCachedProfilesForKeys(IEnumerable<string> keys)
-	{
-		var result = new List<CachedProfileEntry>();
-		foreach (var chunk in keys.Distinct().ToList().Chunk(BulkQueryBatchSize))
-		{
-			var chunkKeys = chunk.ToList();
-			lock (this.gate)
-			{
-				if (this.disposed)
-				{
-					return result;
-				}
-
-				foreach (var row in this.connection.Table<CachedProfileRow>()
-					.Where(row => chunkKeys.Contains(row.Key)))
-				{
-					var json = row.ProfileJson;
-					var profile = new Lazy<LodestoneProfile>(
-						() => JsonSerializer.Deserialize<LodestoneProfile>(json)!, LazyThreadSafetyMode.None);
-					result.Add(new CachedProfileEntry(row.Key, profile, UtcTimestamp.Parse(row.FetchedAtUtc)));
-				}
-			}
-		}
-
-		return result;
-	}
-
-	public IReadOnlyList<ResolvedCharacterEntry> GetResolvedForKeys(IEnumerable<string> keys)
-	{
-		var result = new List<ResolvedCharacterEntry>();
-		foreach (var chunk in keys.Distinct().ToList().Chunk(BulkQueryBatchSize))
-		{
-			var chunkKeys = chunk.ToList();
-			lock (this.gate)
-			{
-				if (this.disposed)
-				{
-					return result;
-				}
-
-				result.AddRange(this.connection.Table<ResolvedCharacterRow>()
-					.Where(row => chunkKeys.Contains(row.Key))
-					.Select(row => new ResolvedCharacterEntry(
-						row.Key, row.Name, (uint)row.HomeWorldId, (ulong)row.LodestoneId,
-						UtcTimestamp.Parse(row.ResolvedAtUtc), row.AvatarUrlHash,
-						row.FreeCompanyId.HasValue ? (ulong)row.FreeCompanyId.Value : null,
-						row.FreeCompanyName)));
-			}
-		}
-
-		return result;
-	}
+	public void SaveCachedProfile(LodestoneProfile profile, DateTime fetchedAtUtc) =>
+		this.Write(() => this.connection.RunInTransaction(() => this.Upsert(
+			profile.LodestoneId, profile.Name, profile.HomeWorldId, fetchedAtUtc,
+			profile.AvatarUrlHash, profile.FreeCompanyId, profile.FreeCompanyName,
+			freeCompanyKnown: !profile.IsPartiallyPrivate, profileFetchedAtUtc: fetchedAtUtc)));
 
 	public IReadOnlyList<ResolvedCharacterEntry> GetResolvedForLodestoneIds(
-		IEnumerable<ulong> lodestoneIds)
-	{
-		var result = new List<ResolvedCharacterEntry>();
-		var ids = lodestoneIds.Distinct().Select(id => (long)id).ToList();
-		foreach (var chunk in ids.Chunk(BulkQueryBatchSize))
+		IEnumerable<ulong> lodestoneIds) =>
+		lodestoneIds.Distinct().Chunk(BulkQueryBatchSize)
+			.SelectMany(chunk => this.Read(
+				() => this.connection
+					.Query<EntryRow>(
+						LodestoneCache.SelectEntries + "WHERE r.LodestoneId IN " +
+						$"({SqlText.Placeholders(chunk.Length)})",
+						chunk.Select(id => (object)(long)id).ToArray())
+					.Select(LodestoneCache.ToEntry)
+					.ToArray(),
+				Array.Empty<ResolvedCharacterEntry>()))
+			.ToArray();
+
+	public void DeleteCharacter(ulong lodestoneId) =>
+		this.Write(() => this.connection.RunInTransaction(() =>
 		{
-			var chunkIds = chunk.ToList();
-			lock (this.gate)
-			{
-				if (this.disposed)
-				{
-					return result;
-				}
+			this.connection.Execute(
+				"DELETE FROM LodestoneNames WHERE LodestoneId = ?", (long)lodestoneId);
+			this.resolvedCount -= this.connection.Execute(
+				"DELETE FROM ResolvedCharacters WHERE LodestoneId = ?", (long)lodestoneId);
+		}));
 
-				result.AddRange(this.connection.Table<ResolvedCharacterRow>()
-					.Where(row => chunkIds.Contains(row.LodestoneId))
-					.Select(row => new ResolvedCharacterEntry(
-						row.Key, row.Name, (uint)row.HomeWorldId, (ulong)row.LodestoneId,
-						UtcTimestamp.Parse(row.ResolvedAtUtc), row.AvatarUrlHash,
-						row.FreeCompanyId.HasValue ? (ulong)row.FreeCompanyId.Value : null,
-						row.FreeCompanyName)));
-			}
-		}
-
-		return result;
-	}
-
-	public void SavePinnedProfileSnapshot(ulong lodestoneId, string cacheKey, bool isPrivate)
+	public void SavePinnedProfileSnapshot(ulong lodestoneId, bool isPrivate)
 	{
-		var (profile, fetchedAtUtc) = this.ResolveProfileOrPartial(cacheKey, isPrivate);
-		if (profile != null)
+		if (this.TryGetById(lodestoneId) is { } entry)
 		{
-			this.SavePinnedProfileSnapshot(lodestoneId, profile, fetchedAtUtc);
+			this.SavePinnedProfileSnapshot(
+				lodestoneId, entry.ToProfile(isPrivate), entry.ProfileFetchedAtUtc);
 		}
 	}
 
@@ -403,8 +190,10 @@ public sealed partial class LodestoneCache : IDisposable
 			{
 				var row = this.connection.Find<PinnedProfileRow>(
 					lodestoneId.ToString(CultureInfo.InvariantCulture));
-				if (row == null ||
-					JsonSerializer.Deserialize<LodestoneProfile>(row.ProfileJson) is not { } profile)
+				var profile = row == null
+					? null
+					: JsonSerializer.Deserialize<LodestoneProfile>(row.ProfileJson);
+				if (row == null || profile == null)
 				{
 					return null;
 				}
@@ -416,34 +205,155 @@ public sealed partial class LodestoneCache : IDisposable
 			},
 			null);
 
-	private T Read<T>(Func<T> body, T whenDisposed)
-	{
-		lock (this.gate)
-		{
-			return this.disposed ? whenDisposed : body();
-		}
-	}
+	public IReadOnlyList<OldLodestoneName> GetOldNames(IReadOnlyCollection<ulong> lodestoneIds) =>
+		this.Read<IReadOnlyList<OldLodestoneName>>(
+			() => lodestoneIds.Count == 0
+				? Array.Empty<OldLodestoneName>()
+				: this.connection
+					.Query<OldNameRow>(
+						"SELECT LodestoneId, Name, HomeWorldId, SeenUntil FROM LodestoneNames " +
+						"WHERE LodestoneId IN " +
+						$"({SqlText.Placeholders(lodestoneIds.Count)}) " +
+						"ORDER BY SeenUntil DESC",
+						lodestoneIds.Select(id => (object)(long)id).ToArray())
+					.Select(row => new OldLodestoneName(
+						(ulong)row.LodestoneId, row.Name, (uint)row.HomeWorldId,
+						UtcTimestamp.FromStored(row.SeenUntil)))
+					.ToArray(),
+			Array.Empty<OldLodestoneName>());
 
-	private void Write(Action body)
-	{
-		lock (this.gate)
+	public void Dispose() => this.storeLock.Close(this.connection.Dispose);
+
+	#endregion
+
+	#region Private Implementation
+
+	private T Read<T>(Func<T> body, T whenClosed) => this.storeLock.Read(body, whenClosed);
+
+	private void Write(Action body) => this.storeLock.Write(body);
+
+	private void CountResolvedInBackground() =>
+		_ = Task.Run(() =>
 		{
-			if (this.disposed)
+			try
 			{
-				return;
+				this.Write(() => this.resolvedCount =
+					this.connection.ExecuteScalar<long>("SELECT COUNT(*) FROM ResolvedCharacters"));
 			}
+			catch (Exception ex)
+			{
+				this.log.Error(ex, "Lodestone cache: counting the resolved characters failed.");
+			}
+		});
 
-			body();
+	private void Upsert(
+		ulong lodestoneId,
+		string name,
+		uint homeWorldId,
+		DateTime writtenAtUtc,
+		string? avatarUrlHash,
+		ulong? freeCompanyId,
+		string? freeCompanyName,
+		bool freeCompanyKnown,
+		DateTime? profileFetchedAtUtc)
+	{
+		this.FreeCompanies.SaveFreeCompany(freeCompanyId, freeCompanyName);
+
+		var writtenAt = UtcTimestamp.ToStored(writtenAtUtc);
+		var existing = this.connection.Find<ResolvedCharacterRow>((long)lodestoneId);
+		if (existing != null && existing.ResolvedAt > writtenAt)
+		{
+			return;
+		}
+
+		var row = existing ?? new ResolvedCharacterRow { LodestoneId = (long)lodestoneId };
+		var worldChanged = existing != null && existing.HomeWorldId != homeWorldId;
+		var renamed = existing != null &&
+			!string.Equals(existing.Name, name, StringComparison.OrdinalIgnoreCase);
+		if (existing != null && (worldChanged || renamed))
+		{
+			this.connection.Execute(
+				"INSERT INTO LodestoneNames (LodestoneId, Name, HomeWorldId, SeenUntil) " +
+				"VALUES (?, ?, ?, ?) ON CONFLICT (LodestoneId, Name, HomeWorldId) " +
+				"DO UPDATE SET SeenUntil = max(SeenUntil, excluded.SeenUntil)",
+				existing.LodestoneId, existing.Name, existing.HomeWorldId, existing.ResolvedAt);
+		}
+
+		var keepsFreeCompany = row.FcN is { } storedN && !worldChanged &&
+			this.FreeCompanies.CountsMember(
+				FreeCompanyIds.Build((uint)row.HomeWorldId, (ulong)storedN), row.ResolvedAt);
+		if (freeCompanyId is { } incomingId && this.TrySplitFreeCompany(
+			incomingId, homeWorldId, lodestoneId, out var incomingN))
+		{
+			row.FcN = incomingN;
+		}
+		else if ((freeCompanyKnown && freeCompanyId == null) || !keepsFreeCompany)
+		{
+			row.FcN = null;
+		}
+
+		var hash = AvatarHashes.ToStored(avatarUrlHash);
+		if (hash != null || worldChanged)
+		{
+			row.AvatarUrlHash = hash;
+		}
+
+		row.Name = name;
+		row.HomeWorldId = homeWorldId;
+		row.ResolvedAt = writtenAt;
+		if (profileFetchedAtUtc is { } fetchedAtUtc)
+		{
+			row.ProfileFetchedAt = UtcTimestamp.ToStored(fetchedAtUtc);
+		}
+
+		if (existing == null)
+		{
+			this.connection.Insert(row);
+			this.resolvedCount++;
+		}
+		else
+		{
+			this.connection.Update(row);
 		}
 	}
 
-	public void Dispose()
+	private bool TrySplitFreeCompany(
+		ulong freeCompanyId, uint homeWorldId, ulong lodestoneId, out long n)
 	{
-		lock (this.gate)
+		if (FreeCompanyIds.HomeWorldId(freeCompanyId) != homeWorldId)
 		{
-			this.disposed = true;
-			this.connection.Dispose();
+			n = 0;
+			return false;
 		}
+
+		if (FreeCompanyIds.TrySplit(freeCompanyId, homeWorldId, out n))
+		{
+			return true;
+		}
+
+		this.log.Warning(
+			$"Lodestone cache: FC {freeCompanyId} of {lodestoneId} doesn't rebuild from its " +
+			"world and number; not stored.");
+		return false;
+	}
+
+	internal static string EntriesFrom(string indexedBy) =>
+		$"FROM ResolvedCharacters AS r {indexedBy}LEFT JOIN FreeCompanies f ON f.FreeCompanyId = " +
+		FreeCompanyIds.SqlBuild("r.HomeWorldId", "r.FcN") + " ";
+
+	internal static ResolvedCharacterEntry ToEntry(EntryRow row)
+	{
+		var homeWorldId = (uint)row.HomeWorldId;
+		var freeCompanyId = row.FcN is { } n &&
+			FreeCompanyStore.CountsMember(row.ResolvedAt, row.RosterFetchedAt, row.DisbandedAt)
+				? FreeCompanyIds.Build(homeWorldId, (ulong)n)
+				: (ulong?)null;
+		return new ResolvedCharacterEntry(
+			row.Name, homeWorldId,
+			(ulong)row.LodestoneId, UtcTimestamp.FromStored(row.ResolvedAt),
+			AvatarHashes.FromStored(row.AvatarUrlHash), freeCompanyId,
+			freeCompanyId != null ? row.FreeCompanyName : null,
+			row.ProfileFetchedAt is { } fetchedAt ? UtcTimestamp.FromStored(fetchedAt) : null);
 	}
 
 	#endregion
@@ -453,37 +363,26 @@ public sealed partial class LodestoneCache : IDisposable
 	[Table("ResolvedCharacters")]
 	private sealed class ResolvedCharacterRow
 	{
-		[PrimaryKey]
-		public string Key { get; set; } = string.Empty;
+		private const string NameIndex = "ResolvedCharacters_Name_HomeWorldId";
 
+		[PrimaryKey]
 		public long LodestoneId { get; set; }
 
+		[Collation("NOCASE")]
+		[Indexed(NameIndex, 1)]
 		public string Name { get; set; } = string.Empty;
 
+		[Indexed(NameIndex, 2)]
 		public long HomeWorldId { get; set; }
 
-		public string ResolvedAtUtc { get; set; } = string.Empty;
+		[Indexed]
+		public long ResolvedAt { get; set; }
 
-		public string? AvatarUrlHash { get; set; }
+		public long? ProfileFetchedAt { get; set; }
 
-		public int? Level { get; set; }
+		public byte[]? AvatarUrlHash { get; set; }
 
-		public long? JobId { get; set; }
-
-		public long? FreeCompanyId { get; set; }
-
-		public string? FreeCompanyName { get; set; }
-	}
-
-	[Table("CachedProfiles")]
-	private sealed class CachedProfileRow
-	{
-		[PrimaryKey]
-		public string Key { get; set; } = string.Empty;
-
-		public string ProfileJson { get; set; } = string.Empty;
-
-		public string FetchedAtUtc { get; set; } = string.Empty;
+		public long? FcN { get; set; }
 	}
 
 	[Table("PinnedProfiles")]
@@ -497,5 +396,170 @@ public sealed partial class LodestoneCache : IDisposable
 		public string? FetchedAtUtc { get; set; }
 	}
 
+	private sealed class OldNameRow
+	{
+		public long LodestoneId { get; set; }
+		public string Name { get; set; } = string.Empty;
+		public long HomeWorldId { get; set; }
+		public long SeenUntil { get; set; }
+	}
+
+	internal sealed class EntryRow
+	{
+		public long LodestoneId { get; set; }
+		public string Name { get; set; } = string.Empty;
+		public long HomeWorldId { get; set; }
+		public long ResolvedAt { get; set; }
+		public long? ProfileFetchedAt { get; set; }
+		public byte[]? AvatarUrlHash { get; set; }
+		public long? FcN { get; set; }
+		public string? FreeCompanyName { get; set; }
+		public long? RosterFetchedAt { get; set; }
+		public long? DisbandedAt { get; set; }
+	}
+
 	#endregion
+}
+
+public sealed record UnseenQuery(
+	string DirectoryPath,
+	IReadOnlyCollection<ulong> ExcludedLodestoneIds,
+	string? OwnName,
+	uint OwnHomeWorldId);
+
+public sealed class UnseenPages(SQLiteConnection connection, StoreLock storeLock)
+{
+	private const int LockedRetries = 3;
+
+	private const string NewestFirst = " ORDER BY r.ResolvedAt DESC, r.LodestoneId DESC";
+
+	private const string NotInDirectory =
+		" AND NOT EXISTS (SELECT 1 FROM d.KnownCharacters k WHERE k.LodestoneId = r.LodestoneId)" +
+		" AND NOT EXISTS (SELECT 1 FROM d.KnownCharacters k WHERE k.Name = r.Name " +
+		"AND k.HomeWorldId = r.HomeWorldId AND +k.LodestoneId IS NULL)";
+
+	private string? attachedDirectoryPath;
+
+	public int CountNameMatches(string filter) =>
+		this.Read(
+			() => NameFilter.CountCapped(connection, "ResolvedCharacters", filter), 0);
+
+	public int CountMatches(UnseenQuery query, string filter) =>
+		this.ReadAttached(
+			query,
+			() =>
+			{
+				var (sql, args) = UnseenPages.Collect(query, filter, "COUNT(*)");
+				return connection.ExecuteScalar<int>(sql, args);
+			},
+			0);
+
+	public IReadOnlyList<ResolvedCharacterEntry> GetPage(
+		UnseenQuery query, string? filter, bool collect, int offset, int limit) =>
+		this.ReadAttached<IReadOnlyList<ResolvedCharacterEntry>>(
+			query,
+			() =>
+			{
+				var (sql, args) = filter != null && collect
+					? UnseenPages.Collect(query, filter, LodestoneCache.EntryColumns)
+					: UnseenPages.Walk(query, filter);
+				return connection
+					.Query<LodestoneCache.EntryRow>(
+						sql + NewestFirst + " LIMIT ? OFFSET ?", [.. args, limit, offset])
+					.Select(LodestoneCache.ToEntry)
+					.ToArray();
+			},
+			Array.Empty<ResolvedCharacterEntry>());
+
+	private T ReadAttached<T>(UnseenQuery query, Func<T> body, T whenDisposed)
+	{
+		for (var attempt = 1; ; attempt++)
+		{
+			try
+			{
+				return this.Read(
+					() =>
+					{
+						this.AttachDirectory(query.DirectoryPath);
+						var result = whenDisposed;
+						connection.RunInTransaction(() =>
+						{
+							connection.ExecuteScalar<int>("SELECT COUNT(*) FROM d.sqlite_master");
+							result = body();
+						});
+						return result;
+					},
+					whenDisposed);
+			}
+			catch (SQLiteException ex) when (attempt < LockedRetries &&
+				ex.Result is SQLite3.Result.Busy or SQLite3.Result.Locked)
+			{
+				Thread.Sleep(250);
+			}
+		}
+	}
+
+	private void AttachDirectory(string directoryPath)
+	{
+		if (this.attachedDirectoryPath == directoryPath)
+		{
+			return;
+		}
+
+		if (this.attachedDirectoryPath != null)
+		{
+			connection.Execute("DETACH DATABASE d");
+		}
+
+		connection.Execute("ATTACH DATABASE ? AS d", directoryPath);
+		this.attachedDirectoryPath = directoryPath;
+	}
+
+	private static (string Sql, object[] Args) Walk(UnseenQuery query, string? filter)
+	{
+		var (condition, args) = UnseenPages.Condition(query);
+		var from = $"SELECT {LodestoneCache.EntryColumns} " +
+			LodestoneCache.EntriesFrom("INDEXED BY ResolvedCharacters_ResolvedAt ");
+		return filter == null
+			? ($"{from}WHERE 1{condition}", args)
+			: (
+				$"{from}WHERE {NameFilter.EitherRange("r.")}{condition}",
+				[.. NameFilter.EitherArgs(filter), .. args]);
+	}
+
+	private static (string Sql, object[] Args) Collect(
+		UnseenQuery query, string filter, string columns)
+	{
+		var (condition, args) = UnseenPages.Condition(query);
+		var from = columns == "COUNT(*)"
+			? "FROM ResolvedCharacters AS r "
+			: LodestoneCache.EntriesFrom(string.Empty);
+		return (
+			$"SELECT {columns} {from}WHERE r.LodestoneId IN " +
+			$"({NameFilter.Candidates("ResolvedCharacters", "LodestoneId")}){condition}",
+			[.. NameFilter.RangeArgs(filter), .. NameFilter.RangeArgs(filter), .. args]);
+	}
+
+	private static (string Sql, object[] Args) Condition(UnseenQuery query)
+	{
+		var sql = NotInDirectory;
+		var args = new List<object>();
+		if (query.ExcludedLodestoneIds.Count > 0)
+		{
+			sql += " AND r.LodestoneId NOT IN " +
+				$"({SqlText.Placeholders(query.ExcludedLodestoneIds.Count)})";
+			args.AddRange(query.ExcludedLodestoneIds.Select(id => (object)(long)id));
+		}
+
+		if (query.OwnName != null)
+		{
+			sql += " AND NOT (r.Name = ? AND r.HomeWorldId = ?)";
+			args.Add(query.OwnName);
+			args.Add((long)query.OwnHomeWorldId);
+		}
+
+		return (sql, args.ToArray());
+	}
+
+	private T Read<T>(Func<T> body, T whenClosed) => storeLock.Read(body, whenClosed);
 }

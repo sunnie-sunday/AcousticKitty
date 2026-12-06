@@ -5,7 +5,6 @@
 
 using System;
 using AcousticKitty.Common;
-using AcousticKitty.Lodestone;
 using Dalamud.Plugin.Services;
 
 namespace AcousticKitty.Character;
@@ -14,7 +13,6 @@ public static class CharacterTransferRecorder
 {
 	public static void Record(
 		CharacterDirectory characterDirectory,
-		LodestoneCache lodestoneCache,
 		IDataManager dataManager,
 		ulong contentId,
 		string oldName,
@@ -32,12 +30,7 @@ public static class CharacterTransferRecorder
 			return;
 		}
 
-		var oldKey = CharacterKey.Build(oldName, oldHomeWorldId);
-		var newKey = CharacterKey.Build(newName, newHomeWorldId);
-
-		lodestoneCache.RenameCharacter(oldKey, newKey, newName, newHomeWorldId, lodestoneId.Value);
-
 		characterDirectory.SetLookupResult(
-			contentId, lodestoneId, NearbyLookupState.Pending, null, priorityAtUtc: DateTime.UtcNow);
+			contentId, lodestoneId, NearbyLookupState.Pending, null, dueAtUtc: DateTime.UtcNow);
 	}
 }

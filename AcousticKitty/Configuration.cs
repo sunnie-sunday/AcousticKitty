@@ -5,7 +5,6 @@
 
 using System;
 using AcousticKitty.Character;
-using AcousticKitty.Common;
 using Dalamud.Configuration;
 
 namespace AcousticKitty;
@@ -16,7 +15,6 @@ public sealed class Configuration : IPluginConfiguration
 	public int Version { get; set; } = 1;
 
 	public NearbySearchMode NearbySearchMode { get; set; } = NearbySearchMode.Manual;
-	public DatabaseCacheTier DatabaseCacheTier { get; set; } = DatabaseCacheTier.Medium;
 	public string? PinnedProfilesRefreshedFor { get; set; }
 
 	public void Save()

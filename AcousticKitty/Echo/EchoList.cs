@@ -24,7 +24,6 @@ public sealed class EchoList
 
 	private readonly IReadOnlyDictionary<ulong, PinnedCharacter> byContentId;
 	private readonly IReadOnlyDictionary<ulong, PinnedCharacter> byLodestoneId;
-	private readonly IReadOnlySet<string> nameWorldKeys;
 
 	public EchoList(string assemblyDirectory, IDataManager dataManager, IPluginLog log)
 	{
@@ -37,7 +36,6 @@ public sealed class EchoList
 		this.byLodestoneId = pins
 			.GroupBy(pin => pin.LodestoneId)
 			.ToDictionary(group => group.Key, group => group.First());
-		this.nameWorldKeys = pins.Select(pin => pin.NameWorldKey).ToHashSet();
 		log.Information($"Loaded {pins.Count} pinned character(s) from {FileName}.");
 	}
 
@@ -49,9 +47,6 @@ public sealed class EchoList
 
 	public bool IsPinnedLodestoneId(ulong lodestoneId) =>
 		this.byLodestoneId.ContainsKey(lodestoneId);
-
-	public bool IsPinnedNameWorldKey(string nameWorldKey) =>
-		this.nameWorldKeys.Contains(nameWorldKey);
 
 	public PinnedCharacter? TryGetByContentId(ulong contentId) =>
 		this.byContentId.GetValueOrDefault(contentId);
@@ -167,8 +162,7 @@ public sealed class ProfileRefresh
 		catch (LodestoneNotFoundException) when (this.TryGetPinRow(pin) is { } known)
 		{
 			this.lodestoneCache.SavePinnedProfileSnapshot(
-				pin.LodestoneId, CharacterKey.Build(known.Data.Name, known.Data.HomeWorldId),
-				known.LookupState == NearbyLookupState.AccessRestricted);
+				pin.LodestoneId, known.LookupState == NearbyLookupState.AccessRestricted);
 			this.characterDirectory.SetLookupResult(
 				known.Data.ContentId, pin.LodestoneId, NearbyLookupState.Deleted, null);
 			this.log.Information($"{pin.Name} was deleted from The Lodestone ({pin.LodestoneId}).");
@@ -211,13 +205,14 @@ public sealed class ProfileRefresh
 	private void RecordRenameIfChanged(PinnedCharacter pin, LodestoneProfile profile)
 	{
 		if (this.TryGetPinRow(pin) is not { } known || known.Data.ContentId != pin.ContentId ||
-			(known.Data.Name == profile.Name && known.Data.HomeWorldId == profile.HomeWorldId))
+			(string.Equals(known.Data.Name, profile.Name, StringComparison.OrdinalIgnoreCase) &&
+				known.Data.HomeWorldId == profile.HomeWorldId))
 		{
 			return;
 		}
 
 		CharacterTransferRecorder.Record(
-			this.characterDirectory, this.lodestoneCache, this.dataManager,
+			this.characterDirectory, this.dataManager,
 			known.Data.ContentId, known.Data.Name, known.Data.HomeWorldId, known.LastSeenUtc,
 			profile.Name, profile.HomeWorldId, pin.LodestoneId);
 		this.characterDirectory.UpdateNameWorld(
@@ -239,15 +234,6 @@ public sealed class ProfileRefresh
 
 	private void Save(PinnedCharacter pin, LodestoneProfile profile)
 	{
-		var key = CharacterKey.Build(profile.Name, profile.HomeWorldId);
-		var fetchedAtUtc = DateTime.UtcNow;
-		this.lodestoneCache.SaveResolvedId(
-			key, pin.LodestoneId, profile.Name, profile.HomeWorldId, fetchedAtUtc,
-			profile.AvatarUrlHash, profile.FreeCompanyId, profile.FreeCompanyName,
-			freeCompanyKnown: !profile.IsPartiallyPrivate);
-		if (!this.lodestoneCache.SaveCachedProfile(key, profile, fetchedAtUtc))
-		{
-			this.log.Warning(ProfileRegressionGuard.LogMessage(profile.Name));
-		}
+		this.lodestoneCache.SaveCachedProfile(profile, DateTime.UtcNow);
 	}
 }

@@ -31,7 +31,7 @@ public sealed record KnownCharacter(
 	ulong? LodestoneId,
 	NearbyLookupState LookupState,
 	string? LookupErrorMessage,
-	DateTime? PriorityAtUtc,
+	DateTime? DueAtUtc,
 	ulong? OverrideLodestoneId);
 
 public sealed record NameHistoryEntry(string Name, string HomeWorldName, DateTime SeenUntilUtc);
