@@ -117,7 +117,16 @@ public sealed partial class NearbyCharactersService : IDisposable
 		_ = this.DrainQueueAsync();
 	}
 
-	public void StopSearch() => this.drainStopCts?.Cancel();
+	public void StopSearch()
+	{
+		try
+		{
+			this.drainStopCts?.Cancel();
+		}
+		catch (ObjectDisposedException)
+		{
+		}
+	}
 
 	public void QueueOverride(ulong contentId, ulong lodestoneId)
 	{
@@ -457,8 +466,9 @@ public sealed partial class NearbyCharactersService : IDisposable
 		}
 		finally
 		{
-			this.drainStopCts?.Dispose();
+			var stop = this.drainStopCts;
 			this.drainStopCts = null;
+			stop?.Dispose();
 			this.drainingFlag = 0;
 		}
 	}
