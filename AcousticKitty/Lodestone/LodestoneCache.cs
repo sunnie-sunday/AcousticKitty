@@ -46,18 +46,27 @@ public sealed partial class LodestoneCache : IDisposable
 		this.connection =
 			MigrationRunner.OpenStore(
 				databasePath, MigrationRunner.LodestoneCacheMigrations, log, out var migrated);
-		this.connection.CreateTable<ResolvedCharacterRow>();
-		this.connection.Execute(
-			"CREATE TABLE IF NOT EXISTS \"LodestoneNames\" (" +
-			"\"LodestoneId\" integer not null, \"Name\" varchar collate NOCASE not null, " +
-			"\"HomeWorldId\" integer not null, \"SeenUntil\" integer not null, " +
-			"primary key (\"LodestoneId\", \"Name\", \"HomeWorldId\")) WITHOUT ROWID");
-		this.connection.CreateTable<PinnedProfileRow>();
-		this.connection.Execute(
-			"CREATE INDEX IF NOT EXISTS ResolvedCharacters_LastName " +
-			"ON ResolvedCharacters (substr(Name, instr(Name, ' ') + 1) COLLATE NOCASE)");
-		this.FreeCompanies = new FreeCompanyStore(this.connection, this.storeLock);
-		DatabaseMaintenance.Start(this.connection, this.storeLock, 32, migrated, log);
+		try
+		{
+			this.connection.CreateTable<ResolvedCharacterRow>();
+			this.connection.Execute(
+				"CREATE TABLE IF NOT EXISTS \"LodestoneNames\" (" +
+				"\"LodestoneId\" integer not null, \"Name\" varchar collate NOCASE not null, " +
+				"\"HomeWorldId\" integer not null, \"SeenUntil\" integer not null, " +
+				"primary key (\"LodestoneId\", \"Name\", \"HomeWorldId\")) WITHOUT ROWID");
+			this.connection.CreateTable<PinnedProfileRow>();
+			this.connection.Execute(
+				"CREATE INDEX IF NOT EXISTS ResolvedCharacters_LastName " +
+				"ON ResolvedCharacters (substr(Name, instr(Name, ' ') + 1) COLLATE NOCASE)");
+			this.FreeCompanies = new FreeCompanyStore(this.connection, this.storeLock);
+			DatabaseMaintenance.Start(this.connection, this.storeLock, 32, migrated, log);
+		}
+		catch
+		{
+			this.connection.Dispose();
+			throw;
+		}
+
 		this.Unseen = new UnseenPages(this.connection, this.storeLock);
 		this.CountResolvedInBackground();
 	}

@@ -206,6 +206,10 @@ public sealed partial class NearbyCharactersService : IDisposable
 		catch (OperationCanceledException)
 		{
 		}
+		catch (Exception ex)
+		{
+			this.log.Error(ex, "Failed to process a nearby scan.");
+		}
 		finally
 		{
 			this.isProcessingScan = false;

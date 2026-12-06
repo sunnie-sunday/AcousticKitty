@@ -54,11 +54,19 @@ public sealed partial class CharacterDirectory : IDisposable
 		this.connection =
 			MigrationRunner.OpenStore(
 				databasePath, MigrationRunner.CharacterCacheMigrations, log, out var migrated);
-		this.connection.CreateTable<KnownCharacterRow>();
-		CharacterDirectory.CreateQueryIndexes(this.connection);
-		this.nameHistory = new NameHistoryStore(this.connection, this.storeLock);
-		this.Pages = new DirectoryPages(this.connection, this.storeLock);
-		DatabaseMaintenance.Start(this.connection, this.storeLock, 8, migrated, log);
+		try
+		{
+			this.connection.CreateTable<KnownCharacterRow>();
+			CharacterDirectory.CreateQueryIndexes(this.connection);
+			this.nameHistory = new NameHistoryStore(this.connection, this.storeLock);
+			this.Pages = new DirectoryPages(this.connection, this.storeLock);
+			DatabaseMaintenance.Start(this.connection, this.storeLock, 8, migrated, log);
+		}
+		catch
+		{
+			this.connection.Dispose();
+			throw;
+		}
 	}
 
 	public KnownCharacter? TryGetByContentId(ulong contentId) =>
@@ -360,6 +368,10 @@ public sealed partial class CharacterDirectory : IDisposable
 			row.DueAt =
 				UtcTimestamp.ToStored(DateTime.UtcNow + CharacterDirectory.RecheckCooldown);
 		}
+		else if (newState is NearbyLookupState.Found or NearbyLookupState.Transferred)
+		{
+			row.DueAt = null;
+		}
 
 		if (clearOverride)
 		{
@@ -373,13 +385,24 @@ public sealed partial class CharacterDirectory : IDisposable
 		PlayerLocalData data, DateTime lastSeenUtc, bool freeCompanyTagShown)
 	{
 		var existing = this.connection.Find<KnownCharacterRow>((long)data.ContentId);
+		var seenAt = UtcTimestamp.ToStored(lastSeenUtc);
+		if (existing != null && seenAt < existing.LastSeenAt)
+		{
+			if (seenAt < existing.FirstSeenAt)
+			{
+				existing.FirstSeenAt = seenAt;
+				this.connection.Update(existing);
+			}
+
+			return;
+		}
+
 		var isBackFromTransfer = existing is { LookupState: (int)NearbyLookupState.Transferred } &&
 			(!string.Equals(existing.Name, data.Name, StringComparison.OrdinalIgnoreCase) ||
 				existing.HomeWorldId != data.HomeWorldId ||
 				this.FindActiveHolder(data.Name, data.HomeWorldId, data.ContentId) == null);
 		var keepsStoredTag = existing != null && existing.HomeWorldId == data.HomeWorldId &&
 			data.FreeCompanyTag == null && !freeCompanyTagShown;
-		var seenAt = UtcTimestamp.ToStored(lastSeenUtc);
 		var row = existing ?? new KnownCharacterRow
 		{
 			ContentId = (long)data.ContentId,
@@ -436,9 +459,9 @@ public sealed partial class CharacterDirectory : IDisposable
 	}
 
 	private static bool IsRecheckDue(KnownCharacterRow row, DateTime seenUtc) =>
-		row.LookupState is (int)NearbyLookupState.NotFound
+		(row.LookupState is (int)NearbyLookupState.NotFound
 			or (int)NearbyLookupState.AccessRestricted or (int)NearbyLookupState.Deleted
-			or (int)NearbyLookupState.Error &&
+			or (int)NearbyLookupState.Error) &&
 		(row.DueAt == null || row.DueAt <= UtcTimestamp.ToStored(seenUtc));
 
 	internal static KnownCharacter ToKnownCharacter(KnownCharacterRow row) => new(

@@ -23,7 +23,7 @@ public static class CharacterTransferRecorder
 		ulong? lodestoneId)
 	{
 		var previousWorldName = GameDataResolver.ResolveWorldName(dataManager, oldHomeWorldId);
-		characterDirectory.RecordNameHistory(contentId, oldName, previousWorldName, oldLastSeenUtc);
+		characterDirectory.RecordPastName(contentId, oldName, previousWorldName, oldLastSeenUtc);
 
 		if (lodestoneId == null)
 		{
