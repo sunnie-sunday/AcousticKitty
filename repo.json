@@ -3,7 +3,7 @@
     "Author": "Sunnie Sunday",
     "Name": "Acoustic Kitty",
     "InternalName": "AcousticKitty",
-    "AssemblyVersion": "0.3.2.0",
+    "AssemblyVersion": "0.3.3.0",
     "Description": "Cross-references nearby in-game characters against their Lodestone profile, and flags known EchoVault sightings contributors (stalkers) from a list bundled with the plugin.",
     "ApplicableVersion": "any",
     "RepoUrl": "https://github.com/sunnie-sunday/AcousticKitty",
@@ -20,8 +20,8 @@
     "IconUrl": "https://raw.githubusercontent.com/sunnie-sunday/AcousticKitty/main/images/icon.png",
     "Punchline": "Counterintelligence plugin.",
     "AcceptsFeedback": true,
-    "DownloadLinkInstall": "https://github.com/sunnie-sunday/AcousticKitty/releases/download/v0.3.2/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/sunnie-sunday/AcousticKitty/releases/download/v0.3.2/latest.zip",
-    "DownloadCount": 76
+    "DownloadLinkInstall": "https://github.com/sunnie-sunday/AcousticKitty/releases/download/v0.3.3/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/sunnie-sunday/AcousticKitty/releases/download/v0.3.3/latest.zip",
+    "DownloadCount": 94
   }
 ]
