@@ -191,7 +191,7 @@ public sealed class GroupSearchService(
 			if (member.Entry.CharacterId == lodestoneId)
 			{
 				member.Profile = profile;
-				member.ProfileFetchedAtUtc = fetchedAtUtc;
+				member.ProfileParsedAtUtc = fetchedAtUtc;
 			}
 		}
 	}
@@ -567,7 +567,7 @@ public sealed class GroupSearchService(
 			if (stored.TryGetValue(entry.CharacterId, out var row))
 			{
 				member.Profile = row.ToProfile(isPrivate);
-				member.ProfileFetchedAtUtc = row.ProfileFetchedAtUtc;
+				member.ProfileParsedAtUtc = row.ResolvedAtUtc;
 			}
 			else
 			{

@@ -19,7 +19,7 @@ public sealed record DatabaseEntryViewModel(
 	string World,
 	bool IsPinned,
 	Lazy<LodestoneProfile>? Profile,
-	DateTime? ProfileFetchedAtUtc,
+	DateTime? ProfileParsedAtUtc,
 	PlayerLocalData? CharacterData,
 	DateTime? CharacterDataAsOfUtc,
 	string? AvatarUrlHash = null,

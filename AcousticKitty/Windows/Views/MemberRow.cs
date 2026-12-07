@@ -26,7 +26,7 @@ internal sealed record CharacterRowData(
 	PlayerLocalData? CharacterData,
 	DateTime? CharacterDataAsOfUtc,
 	IReadOnlyList<NameHistoryEntry>? NameHistory = null,
-	DateTime? ProfileAsOfUtc = null,
+	DateTime? ProfileParsedAtUtc = null,
 	bool ShowsOverride = false,
 	bool IsConflicted = false);
 
@@ -91,7 +91,7 @@ internal static class MemberRow
 			{
 				ImGui.Spacing();
 				ProfileView.DrawCollapsedBody(
-					row.Profile.Value, row.CharacterData, row.NameHistory, row.ProfileAsOfUtc);
+					row.Profile.Value, row.CharacterData, row.NameHistory, row.ProfileParsedAtUtc);
 			}
 		}
 

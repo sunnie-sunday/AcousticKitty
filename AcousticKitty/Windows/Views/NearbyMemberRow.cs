@@ -60,7 +60,7 @@ internal static class NearbyMemberRow
 				data,
 				member.KnownCharacter.LastSeenUtc,
 				member.NameHistory,
-				member.ProfileAsOfUtc,
+				member.ProfileParsedAtUtc,
 				showsOverride,
 				IsConflicted: member.IsConflicted));
 

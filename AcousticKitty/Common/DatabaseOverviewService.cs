@@ -187,29 +187,29 @@ public sealed class DatabaseOverviewService
 				var (pin, known) = row;
 				var isPrivate = known is { LookupState: NearbyLookupState.AccessRestricted };
 				LodestoneProfile profile;
-				DateTime? profileFetchedAtUtc;
+				DateTime? profileParsedAtUtc;
 				if (storedById.GetValueOrDefault(pin.LodestoneId) is { } stored)
 				{
 					profile = stored.ToProfile(isPrivate);
-					profileFetchedAtUtc = stored.ProfileFetchedAtUtc;
+					profileParsedAtUtc = stored.ResolvedAtUtc;
 				}
 				else if (this.lodestoneCache.TryGetPinnedProfileSnapshot(pin.LodestoneId) is
 					{ } snapshot)
 				{
 					profile = snapshot.Profile;
-					profileFetchedAtUtc = snapshot.FetchedAtUtc;
+					profileParsedAtUtc = snapshot.ParsedAtUtc;
 				}
 				else
 				{
 					profile = DatabaseOverviewService.BuildReportProfile(pin);
-					profileFetchedAtUtc = null;
+					profileParsedAtUtc = null;
 				}
 
 				return this.Entry(
 					DatabaseOverviewService.RowKey(known, pin.LodestoneId),
 					known?.Data.Name ?? profile.Name,
 					known?.Data.HomeWorldId ?? profile.HomeWorldId, true,
-					new Lazy<LodestoneProfile>(() => profile), profileFetchedAtUtc, known,
+					new Lazy<LodestoneProfile>(() => profile), profileParsedAtUtc, known,
 					profile.AvatarUrlHash, history(known, pin.LodestoneId, profile),
 					isConflicted: known is { LookupState: NearbyLookupState.Transferred });
 			}).ToArray();
@@ -232,7 +232,7 @@ public sealed class DatabaseOverviewService
 					DatabaseOverviewService.RowKey(known, known.LodestoneId!.Value),
 					known.Data.Name, known.Data.HomeWorldId, false,
 					profile != null ? new Lazy<LodestoneProfile>(() => profile) : null,
-					stored?.ProfileFetchedAtUtc, known, stored?.AvatarUrlHash,
+					stored?.ResolvedAtUtc, known, stored?.AvatarUrlHash,
 					history(known, known.LodestoneId, profile));
 			}).ToArray();
 	}
@@ -273,7 +273,7 @@ public sealed class DatabaseOverviewService
 				return this.Entry(
 					DatabaseOverviewService.RowKey(null, stored.LodestoneId), stored.Name,
 					stored.HomeWorldId, false, new Lazy<LodestoneProfile>(() => profile),
-					stored.ProfileFetchedAtUtc, null, stored.AvatarUrlHash,
+					stored.ResolvedAtUtc, null, stored.AvatarUrlHash,
 					history(null, stored.LodestoneId, profile));
 			})
 			.ToArray();
@@ -327,13 +327,13 @@ public sealed class DatabaseOverviewService
 		uint homeWorldId,
 		bool isPinned,
 		Lazy<LodestoneProfile>? profile,
-		DateTime? profileFetchedAtUtc,
+		DateTime? profileParsedAtUtc,
 		KnownCharacter? known,
 		string? avatarUrlHash,
 		IReadOnlyList<NameHistoryEntry>? history,
 		bool isConflicted = false) =>
 		new(
-			rowKey, name, this.WorldName(homeWorldId), isPinned, profile, profileFetchedAtUtc,
+			rowKey, name, this.WorldName(homeWorldId), isPinned, profile, profileParsedAtUtc,
 			known?.Data, known?.LastSeenUtc, avatarUrlHash,
 			GameDataResolver.ResolveDataCenterName(this.dataManager, homeWorldId), history,
 			isConflicted);

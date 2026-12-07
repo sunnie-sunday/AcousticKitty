@@ -23,9 +23,8 @@ public sealed partial class LodestoneCache : IDisposable
 	private const int BulkQueryBatchSize = 500;
 
 	internal const string EntryColumns =
-		"r.LodestoneId, r.Name, r.HomeWorldId, r.ResolvedAt, r.ProfileFetchedAt, " +
-		"r.AvatarUrlHash, r.FcN, f.Name AS FreeCompanyName, " +
-		"f.LastRosterFetchedAt AS RosterFetchedAt, f.DisbandedAt";
+		"r.LodestoneId, r.Name, r.HomeWorldId, r.ResolvedAt, r.AvatarUrlHash, r.FcN, " +
+		"f.Name AS FreeCompanyName, f.LastRosterFetchedAt AS RosterFetchedAt, f.DisbandedAt";
 
 	private static readonly string SelectEntries =
 		$"SELECT {EntryColumns} {LodestoneCache.EntriesFrom(string.Empty)}";
@@ -173,12 +172,12 @@ public sealed partial class LodestoneCache : IDisposable
 		if (this.TryGetById(lodestoneId) is { } entry)
 		{
 			this.SavePinnedProfileSnapshot(
-				lodestoneId, entry.ToProfile(isPrivate), entry.ProfileFetchedAtUtc);
+				lodestoneId, entry.ToProfile(isPrivate), entry.ResolvedAtUtc);
 		}
 	}
 
 	public void SavePinnedProfileSnapshot(
-		ulong lodestoneId, LodestoneProfile profile, DateTime? fetchedAtUtc)
+		ulong lodestoneId, LodestoneProfile profile, DateTime? parsedAtUtc)
 	{
 		if (profile.LodestoneId != lodestoneId)
 		{
@@ -189,7 +188,7 @@ public sealed partial class LodestoneCache : IDisposable
 		{
 			Key = lodestoneId.ToString(CultureInfo.InvariantCulture),
 			ProfileJson = JsonSerializer.Serialize(profile),
-			FetchedAtUtc = fetchedAtUtc.HasValue ? UtcTimestamp.Format(fetchedAtUtc.Value) : null,
+			FetchedAtUtc = parsedAtUtc.HasValue ? UtcTimestamp.Format(parsedAtUtc.Value) : null,
 		}));
 	}
 
@@ -361,8 +360,7 @@ public sealed partial class LodestoneCache : IDisposable
 			row.Name, homeWorldId,
 			(ulong)row.LodestoneId, UtcTimestamp.FromStored(row.ResolvedAt),
 			AvatarHashes.FromStored(row.AvatarUrlHash), freeCompanyId,
-			freeCompanyId != null ? row.FreeCompanyName : null,
-			row.ProfileFetchedAt is { } fetchedAt ? UtcTimestamp.FromStored(fetchedAt) : null);
+			freeCompanyId != null ? row.FreeCompanyName : null);
 	}
 
 	#endregion
@@ -419,7 +417,6 @@ public sealed partial class LodestoneCache : IDisposable
 		public string Name { get; set; } = string.Empty;
 		public long HomeWorldId { get; set; }
 		public long ResolvedAt { get; set; }
-		public long? ProfileFetchedAt { get; set; }
 		public byte[]? AvatarUrlHash { get; set; }
 		public long? FcN { get; set; }
 		public string? FreeCompanyName { get; set; }

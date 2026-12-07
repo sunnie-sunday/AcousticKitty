@@ -184,7 +184,7 @@ internal sealed class DatabaseTab(Plugin plugin)
 				entry.CharacterData,
 				entry.CharacterDataAsOfUtc,
 				entry.NameHistory,
-				entry.ProfileFetchedAtUtc,
+				entry.ProfileParsedAtUtc,
 				showsOverride,
 				IsConflicted: entry.IsConflicted));
 

@@ -17,7 +17,7 @@ public sealed class NearbyMemberViewModel(
 	bool isSearching,
 	string worldName,
 	string dataCenterName,
-	DateTime? profileAsOfUtc = null,
+	DateTime? profileParsedAtUtc = null,
 	bool isConflicted = false,
 	IReadOnlyList<NameHistoryEntry>? nameHistory = null)
 {
@@ -29,7 +29,7 @@ public sealed class NearbyMemberViewModel(
 
 	public LodestoneProfile? Profile { get; internal set; } = profile;
 
-	public DateTime? ProfileAsOfUtc { get; internal set; } = profileAsOfUtc;
+	public DateTime? ProfileParsedAtUtc { get; internal set; } = profileParsedAtUtc;
 
 	public string? AvatarUrlHash { get; internal set; } = avatarUrlHash;
 

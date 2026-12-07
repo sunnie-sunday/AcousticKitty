@@ -422,7 +422,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 			? this.lodestoneCache.TryGetById(lodestoneId)
 			: null;
 		var profile = entry?.ToProfile(known.LookupState == NearbyLookupState.AccessRestricted);
-		var profileAsOfUtc = entry?.ProfileFetchedAtUtc;
+		var profileParsedAtUtc = entry?.ResolvedAtUtc;
 		var avatarUrlHash = entry?.AvatarUrlHash;
 
 		var worldName = GameDataResolver.ResolveWorldName(this.dataManager, known.Data.HomeWorldId);
@@ -432,7 +432,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 		var isSearching = known.Data.ContentId == this.activeContentIdOrZero;
 		return new NearbyMemberViewModel(
 			known, isPinned, profile, avatarUrlHash, isSearching, worldName, dataCenterName,
-			profileAsOfUtc, known.LookupState == NearbyLookupState.ConflictHold, nameHistory);
+			profileParsedAtUtc, known.LookupState == NearbyLookupState.ConflictHold, nameHistory);
 	}
 
 	private async Task DrainQueueAsync()

@@ -131,9 +131,9 @@ internal static class ProfileView
 
 	public static void DrawCollapsedBody(
 		LodestoneProfile profile, PlayerLocalData? compareData = null,
-		IReadOnlyList<NameHistoryEntry>? nameHistory = null, DateTime? fetchedAtUtc = null)
+		IReadOnlyList<NameHistoryEntry>? nameHistory = null, DateTime? parsedAtUtc = null)
 	{
-		ProfileView.DrawIdentityFields(profile, compareData, fetchedAtUtc);
+		ProfileView.DrawIdentityFields(profile, compareData, parsedAtUtc);
 		ProfileView.DrawTransfers(profile, nameHistory);
 
 		if (profile.IsPartiallyPrivate)
@@ -168,7 +168,7 @@ internal static class ProfileView
 	}
 
 	private static void DrawIdentityFields(
-		LodestoneProfile profile, PlayerLocalData? compareData, DateTime? fetchedAtUtc = null)
+		LodestoneProfile profile, PlayerLocalData? compareData, DateTime? parsedAtUtc = null)
 	{
 		var world = GameDataResolver.ResolveWorldName(Plugin.DataManager, profile.HomeWorldId);
 		ProfileView.DrawField("Lodestone ID", profile.LodestoneId.ToString());
@@ -178,9 +178,9 @@ internal static class ProfileView
 			"Home World", world,
 			compareData != null && ProfileView.HomeWorldDrifted(compareData, profile));
 
-		if (fetchedAtUtc is { } timestamp)
+		if (parsedAtUtc is { } timestamp)
 		{
-			ProfileView.DrawField("Time found", DisplayFormat.Timestamp(timestamp));
+			ProfileView.DrawField("Time parsed", DisplayFormat.Timestamp(timestamp));
 		}
 	}
 

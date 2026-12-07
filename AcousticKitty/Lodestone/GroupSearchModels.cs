@@ -31,7 +31,7 @@ public sealed class GroupMemberViewModel(MemberListEntry entry)
 	public bool IsConflicted { get; internal set; }
 
 	public LodestoneProfile? Profile { get; internal set; }
-	public DateTime? ProfileFetchedAtUtc { get; internal set; }
+	public DateTime? ProfileParsedAtUtc { get; internal set; }
 	public KnownCharacter? KnownCharacter { get; internal set; }
 	public IReadOnlyList<NameHistoryEntry>? NameHistory { get; internal set; }
 }

@@ -200,7 +200,7 @@ internal sealed class SearchTab(Plugin plugin)
 				member.KnownCharacter?.Data,
 				member.KnownCharacter?.LastSeenUtc,
 				member.NameHistory,
-				member.ProfileFetchedAtUtc,
+				member.ProfileParsedAtUtc,
 				IsConflicted: member.IsConflicted));
 	}
 }

@@ -69,8 +69,7 @@ public sealed record ResolvedCharacterEntry(
 	DateTime ResolvedAtUtc,
 	string? AvatarUrlHash,
 	ulong? FreeCompanyId,
-	string? FreeCompanyName,
-	DateTime? ProfileFetchedAtUtc)
+	string? FreeCompanyName)
 {
 	public LodestoneProfile ToProfile(bool isPrivate) =>
 		LodestoneProfile.BuildPartial(
@@ -78,7 +77,7 @@ public sealed record ResolvedCharacterEntry(
 			this.FreeCompanyName, isPrivate);
 }
 
-public sealed record PinnedProfileSnapshot(LodestoneProfile Profile, DateTime? FetchedAtUtc);
+public sealed record PinnedProfileSnapshot(LodestoneProfile Profile, DateTime? ParsedAtUtc);
 
 public sealed record MemberListEntry(
 	ulong CharacterId,
