@@ -2,6 +2,16 @@
 
 Summary of updates in Acoustic Kitty.
 
+## Release v0.3.3 (2026-12-06)
+
+- Replaces the capped cache by a full cache.
+- Improves the queue order.
+- Improves the FC cache and tag matching.
+- Improves the Database tab query/filter speed.
+- Fixes the JSON importer overwriting newer sightings
+- Fixes possible issues when downloading avatars
+- Fixes the time seen and parsed shown on profiles
+
 ## Release v0.3.2 (2026-11-29)
 
 - Splits the queue between Lodestone profiles and rosters.
