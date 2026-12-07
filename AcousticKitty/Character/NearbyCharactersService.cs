@@ -12,6 +12,7 @@ using System.Threading.Tasks;
 using AcousticKitty.Common;
 using AcousticKitty.Lodestone;
 using AcousticKitty.Echo;
+using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.ClientState.Objects.Enums;
 using Dalamud.Game.ClientState.Objects.SubKinds;
 using Dalamud.Plugin.Services;
@@ -30,6 +31,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 	private readonly IPlayerState playerState;
 	private readonly IObjectTable objectTable;
 	private readonly IClientState clientState;
+	private readonly ICondition condition;
 	private readonly IFramework framework;
 	private readonly IDataManager dataManager;
 	private readonly ILodestoneClient client;
@@ -64,6 +66,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 		IPlayerState playerState,
 		IObjectTable objectTable,
 		IClientState clientState,
+		ICondition condition,
 		IFramework framework,
 		IDataManager dataManager,
 		ILodestoneClient client,
@@ -80,6 +83,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 		this.playerState = playerState;
 		this.objectTable = objectTable;
 		this.clientState = clientState;
+		this.condition = condition;
 		this.framework = framework;
 		this.dataManager = dataManager;
 		this.client = client;
@@ -171,6 +175,13 @@ public sealed partial class NearbyCharactersService : IDisposable
 	{
 		if (!this.playerState.IsLoaded || this.objectTable.LocalPlayer is not { } localPlayer)
 		{
+			return;
+		}
+
+		// Duty Recorder playback skip was compared to PlayerTrack: https://github.com/kalilistic/PlayerTrack
+		if (this.condition[ConditionFlag.DutyRecorderPlayback])
+		{
+			this.currentlyNearby = Array.Empty<NearbyMemberViewModel>();
 			return;
 		}
 
