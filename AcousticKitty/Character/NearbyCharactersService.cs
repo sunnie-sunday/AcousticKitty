@@ -594,6 +594,11 @@ public sealed partial class NearbyCharactersService : IDisposable
 				this.RecordFreeCompanyTag(known, profile.FreeCompanyId, profile.FreeCompanyName);
 			}
 
+			if (isPrivate || profile is { IsPartiallyPrivate: true, FreeCompanyId: null })
+			{
+				this.CheckUnseenFreeCompany(lodestoneId.Value);
+			}
+
 			if (this.echoList.IsPinned(contentId, lodestoneId) &&
 				this.lodestoneCache.TryGetById(lodestoneId.Value) is { } stored)
 			{
@@ -748,6 +753,15 @@ public sealed partial class NearbyCharactersService : IDisposable
 			this.freeCompanies.RecordTags([sighting])[0])
 		{
 			this.groupSearch.ForceResolveForHiddenWithTag(known, freeCompanyId, freeCompanyName);
+		}
+	}
+
+	private void CheckUnseenFreeCompany(ulong lodestoneId)
+	{
+		if (this.lodestoneCache.TryGetById(lodestoneId) is
+			{ FreeCompanyId: { } freeCompanyId, FreeCompanyName: { } freeCompanyName })
+		{
+			_ = this.groupSearch.ForceResolveFreeCompanyRosterAsync(freeCompanyId, freeCompanyName);
 		}
 	}
 
