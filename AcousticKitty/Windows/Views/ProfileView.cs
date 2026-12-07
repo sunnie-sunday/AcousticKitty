@@ -135,14 +135,12 @@ internal static class ProfileView
 	{
 		ProfileView.DrawIdentityFields(profile, compareData, parsedAtUtc);
 		ProfileView.DrawTransfers(profile, nameHistory);
+		ProfileView.DrawCoreFields(profile);
 
 		if (profile.IsPartiallyPrivate)
 		{
 			ImGui.TextColored(ImGuiColors.ErrorForeground, "This character's profile is private.");
-			return;
 		}
-
-		ProfileView.DrawCoreFields(profile);
 	}
 
 	private static void DrawTransfers(
