@@ -87,6 +87,13 @@ internal static class CustomizeEncoding
 		}
 	}
 
+	public static bool IsValid(string customizeBase64)
+	{
+		var bytes = new byte[Unsafe.SizeOf<NativeCustomizeData>() + 3];
+		return Convert.TryFromBase64String(customizeBase64, bytes, out var written) &&
+			written == Unsafe.SizeOf<NativeCustomizeData>();
+	}
+
 	public static byte[]? BlankWithGender(string? gender)
 	{
 		if (gender is not ("M" or "F"))

@@ -13,6 +13,7 @@ using Json.Schema;
 
 namespace AcousticKitty.Character;
 
+// pcs.json format from Sunnie Scan: https://github.com/sunnie-sunday/SunnieScan
 internal static class PcsFile
 {
 	public sealed record ImportedCharacter(PlayerLocalData Data, DateTime TimeSeenUtc);
@@ -36,10 +37,23 @@ internal static class PcsFile
 		{
 			ValidateAgainstSchema(document);
 
-			var rows = document.RootElement.Deserialize<List<RawRow>>()
-				?? throw new PcsFileException("The file did not contain a JSON array of characters.");
+			List<RawRow>? rows;
+			try
+			{
+				rows = document.RootElement.Deserialize<List<RawRow>>();
+			}
+			catch (JsonException ex)
+			{
+				throw new PcsFileException($"Could not read the characters: {ex.Message}");
+			}
 
-			return rows.Select(ToImportedCharacter).ToArray();
+			if (rows == null)
+			{
+				throw new PcsFileException("The file did not contain a JSON array of characters.");
+			}
+
+			var loadedUtc = DateTime.UtcNow;
+			return rows.Select(row => ToImportedCharacter(row, loadedUtc)).ToArray();
 		}
 	}
 
@@ -58,7 +72,8 @@ internal static class PcsFile
 	private static void ValidateAgainstSchema(JsonDocument document)
 	{
 		var results = GetSchema().Evaluate(
-			document.RootElement, new EvaluationOptions { OutputFormat = OutputFormat.List });
+			document.RootElement,
+			new EvaluationOptions { OutputFormat = OutputFormat.List, RequireFormatValidation = true });
 		if (!results.IsValid)
 		{
 			throw new PcsFileException(BuildErrorMessage(results));
@@ -96,19 +111,30 @@ internal static class PcsFile
 		return JsonSchema.FromText(File.ReadAllText(schemaPath));
 	}
 
-	private static ImportedCharacter ToImportedCharacter(RawRow row) => new(
-		new PlayerLocalData(
-			row.Name,
-			row.HomeWorldId,
-			row.ContentId,
-			row.JobId,
-			row.Level,
-			string.IsNullOrEmpty(row.FCTag) ? null : row.FCTag,
-			row.TitleId,
-			row.TerritoryId,
-			row.CurrentWorldId,
-			string.IsNullOrEmpty(row.Customize) ? null : row.Customize),
-		row.TimeSeenUtc.UtcDateTime);
+	private static ImportedCharacter ToImportedCharacter(RawRow row, DateTime loadedUtc)
+	{
+		var customize = string.IsNullOrEmpty(row.Customize) ? null : row.Customize;
+		if (customize != null && !CustomizeEncoding.IsValid(customize))
+		{
+			throw new PcsFileException(
+				$"{row.Name} ({row.ContentId}) has a Customize that isn't valid base64 appearance data.");
+		}
+
+		var timeSeenUtc = row.TimeSeenUtc.UtcDateTime;
+		return new ImportedCharacter(
+			new PlayerLocalData(
+				row.Name,
+				row.HomeWorldId,
+				row.ContentId,
+				row.JobId,
+				row.Level,
+				string.IsNullOrEmpty(row.FCTag) ? null : row.FCTag,
+				row.TitleId,
+				row.TerritoryId,
+				row.CurrentWorldId,
+				customize),
+			timeSeenUtc > loadedUtc ? loadedUtc : timeSeenUtc);
+	}
 
 	private sealed record RawRow(
 		ulong ContentId,

@@ -1,8 +1,8 @@
 {
 	"$schema": "https://json-schema.org/draft/2020-12/schema",
 	"$id": "https://raw.githubusercontent.com/sunnie-sunday/SunnieScan/refs/heads/main/schemas/pcs.schema.json",
-	"title": "SunnieScan PCs",
-	"description": "Snapshots of nearby PlayerCharacter objects from the SunnieScan v3 plugin.",
+	"title": "Sunnie Scan PCs",
+	"description": "Snapshots of nearby PlayerCharacter objects from the Sunnie Scan v3 plugin.",
 	"type": "array",
 	"items": {
 		"$ref": "#/$defs/PlayerCharacter"
