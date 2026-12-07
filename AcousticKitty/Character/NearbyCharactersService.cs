@@ -391,9 +391,12 @@ public sealed partial class NearbyCharactersService : IDisposable
 				var stopwatch = Stopwatch.StartNew();
 				var pending = this.characterDirectory.GetPending(MaxQueueSnapshotSize);
 				this.queue = pending.Select(this.BuildQueueRowViewModel).ToArray();
-				this.log.Verbose(
-					$"Rebuilt Lodestone queue snapshot: {this.queue.Count} row(s) in " +
-					$"{stopwatch.ElapsedMilliseconds} ms.");
+				if (this.queue.Count > 0)
+				{
+					this.log.Verbose(
+						$"Rebuilt Lodestone queue snapshot: {this.queue.Count} row(s) in " +
+						$"{stopwatch.ElapsedMilliseconds} ms.");
+				}
 			}
 			catch (Exception ex)
 			{
