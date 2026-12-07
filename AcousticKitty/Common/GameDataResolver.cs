@@ -208,11 +208,19 @@ public static class GameDataResolver
 		};
 	}
 
-	public static IReadOnlyList<string> GetAllPublicWorldNames(IDataManager dataManager) =>
-		dataManager.GetExcelSheet<World>(ClientLanguage.English)
-			.Where(world => world.IsPublic && !string.IsNullOrEmpty(world.Name.ToString()))
+	public static IReadOnlyList<string> GetAllPublicWorldNames(IDataManager dataManager)
+	{
+		var cloudDataCenters = dataManager.GetExcelSheet<WorldDCGroupType>(ClientLanguage.English)
+			.Where(dataCenter => dataCenter.IsCloud)
+			.Select(dataCenter => dataCenter.RowId)
+			.ToHashSet();
+
+		return dataManager.GetExcelSheet<World>(ClientLanguage.English)
+			.Where(world => world.IsPublic && !string.IsNullOrEmpty(world.Name.ToString()) &&
+				!cloudDataCenters.Contains(LogicalDataCenterId(world)))
 			.Select(world => world.Name.ToString())
 			.ToArray();
+	}
 
 	public static IReadOnlyList<string> GetAllDataCenterNames(IDataManager dataManager)
 	{
