@@ -443,11 +443,7 @@ public sealed class GroupSearchService(
 				continue;
 			}
 
-			viewModel.KnownCharacter =
-				characterDirectory.TryGetByNameWorld(entry.Name, entry.HomeWorldId);
-
-			if (viewModel.KnownCharacter == null &&
-				characterDirectory.TryGetByLodestoneId(entry.CharacterId) is { } matchedByLodestoneId)
+			if (characterDirectory.TryGetByLodestoneId(entry.CharacterId) is { } matchedByLodestoneId)
 			{
 				var renamed = !string.Equals(
 					matchedByLodestoneId.Data.Name, entry.Name, StringComparison.OrdinalIgnoreCase);
@@ -465,6 +461,11 @@ public sealed class GroupSearchService(
 
 				viewModel.KnownCharacter =
 					characterDirectory.TryGetByContentId(matchedByLodestoneId.Data.ContentId);
+			}
+			else if (characterDirectory.TryGetByNameWorld(entry.Name, entry.HomeWorldId) is
+				{ LodestoneId: null } matchedByName)
+			{
+				viewModel.KnownCharacter = matchedByName;
 			}
 
 			if (viewModel.KnownCharacter is {
