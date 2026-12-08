@@ -121,15 +121,14 @@ public sealed class LodestoneClient(IPluginLog log)
 		IDataManager dataManager,
 		CancellationToken cancellationToken)
 	{
+		var paramName = kind is SocialGroupKind.CrossWorldLinkshell or SocialGroupKind.PvpTeam
+			? "dcname"
+			: "worldname";
+		var filter = string.IsNullOrWhiteSpace(worldOrDataCenter)
+			? string.Empty
+			: Uri.EscapeDataString($"_dc_{worldOrDataCenter}");
 		var url = $"https://{Host}/lodestone/{GetGroupUrlSegment(kind)}/" +
-			$"?q={Uri.EscapeDataString(name)}";
-		if (!string.IsNullOrWhiteSpace(worldOrDataCenter))
-		{
-			var paramName = kind is SocialGroupKind.CrossWorldLinkshell or SocialGroupKind.PvpTeam
-				? "dcname"
-				: "worldname";
-			url += $"&{paramName}={Uri.EscapeDataString($"_dc_{worldOrDataCenter}")}";
-		}
+			$"?q={Uri.EscapeDataString(name)}&{paramName}={filter}";
 
 		var html = await this.GetStringAsync(url, this.rosterRateLimiter, cancellationToken)
 			.ConfigureAwait(false);
