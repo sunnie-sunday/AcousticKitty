@@ -310,6 +310,10 @@ public sealed class GroupSearchService(
 					cancellationToken)
 				.ConfigureAwait(false);
 			this.RecordRosterFetched(kind, groupId, knownFreeCompanyId, roster, startedUtc);
+			if (kind == SocialGroupKind.PvpTeam)
+			{
+				await this.FetchMemberProfilesAsync(cancellationToken).ConfigureAwait(false);
+			}
 		}
 		catch (LodestoneNotFoundException)
 		{
@@ -323,6 +327,77 @@ public sealed class GroupSearchService(
 
 		this.state = this.members.Count == 0 ? GroupSearchState.NoMembers : GroupSearchState.Ready;
 	}
+
+	private async Task FetchMemberProfilesAsync(CancellationToken cancellationToken)
+	{
+		var ownNameWorldKey = this.OwnNameWorldKey();
+		var candidates = this.members
+			.Where(member =>
+				member.KnownCharacter is not { LookupState: NearbyLookupState.AccessRestricted } &&
+				CharacterKey.Build(member.Entry.Name, member.Entry.HomeWorldId) != ownNameWorldKey)
+			.ToArray();
+		var recent = lodestoneCache.GetProfileFetchedSince(
+			candidates.Select(member => member.Entry.CharacterId),
+			DateTime.UtcNow - CharacterDirectory.RecheckCooldown);
+		this.ApplyStoredProfiles(candidates
+			.Where(member => member.Profile == null && recent.Contains(member.Entry.CharacterId))
+			.Select(member => (member, false))
+			.ToArray());
+
+		foreach (var member in candidates)
+		{
+			var lodestoneId = member.Entry.CharacterId;
+			if (recent.Contains(lodestoneId))
+			{
+				continue;
+			}
+
+			LodestoneProfile profile;
+			try
+			{
+				profile = await client
+					.GetProfileAsync(lodestoneId, dataManager, cancellationToken)
+					.ConfigureAwait(false);
+			}
+			catch (Exception ex) when (
+				ex is LodestoneAccessRestrictedException or LodestoneNotFoundException)
+			{
+				continue;
+			}
+			catch (LodestoneDataResolutionException ex)
+			{
+				log.Warning($"Profile of {member.Entry.Name} ({lodestoneId}) skipped: {ex.Message}");
+				continue;
+			}
+			catch (LodestoneUnavailableException ex)
+			{
+				log.Warning($"Member profiles interrupted: {ex.Message}");
+				return;
+			}
+			catch (Exception ex) when (ex is not OperationCanceledException)
+			{
+				log.Error(ex, $"Failed to fetch the profile of {member.Entry.Name} ({lodestoneId}).");
+				continue;
+			}
+
+			var fetchedAtUtc = DateTime.UtcNow;
+			lodestoneCache.SaveCachedProfile(profile, fetchedAtUtc);
+			this.ApplyFetchedProfile(lodestoneId, profile, fetchedAtUtc);
+			if (member.KnownCharacter is { } known &&
+				FreeCompanyTagSighting.From(known, profile.FreeCompanyId, dataManager) is
+					{ } sighting &&
+				freeCompanies.RecordTags([sighting])[0])
+			{
+				this.ForceResolveForHiddenWithTag(
+					known, profile.FreeCompanyId, profile.FreeCompanyName);
+			}
+		}
+	}
+
+	private string? OwnNameWorldKey() =>
+		playerState.IsLoaded
+			? CharacterKey.Build(playerState.CharacterName, playerState.HomeWorld.RowId)
+			: null;
 
 	private void RecordRosterFetched(
 		SocialGroupKind kind, string groupId, ulong? freeCompanyId, GroupRoster roster,
@@ -421,9 +496,7 @@ public sealed class GroupSearchService(
 		var tagSightings =
 			new List<(FreeCompanyTagSighting Sighting, KnownCharacter Known, string? Name)>();
 
-		var ownNameWorldKey = playerState.IsLoaded
-			? CharacterKey.Build(playerState.CharacterName, playerState.HomeWorld.RowId)
-			: null;
+		var ownNameWorldKey = this.OwnNameWorldKey();
 
 		foreach (var rawEntry in entries)
 		{
@@ -473,7 +546,7 @@ public sealed class GroupSearchService(
 					or NearbyLookupState.Error or NearbyLookupState.Deleted,
 			} unresolved)
 			{
-				this.ResolveMatchedMember(unresolved.Data.ContentId, entry.CharacterId, kind);
+				this.ResolveMatchedMember(unresolved.Data.ContentId, entry.CharacterId);
 				viewModel.KnownCharacter = characterDirectory.TryGetByContentId(unresolved.Data.ContentId);
 				if (unresolved.LookupState == NearbyLookupState.NotFound &&
 					viewModel.KnownCharacter?.LookupState != NearbyLookupState.NotFound)
@@ -579,7 +652,7 @@ public sealed class GroupSearchService(
 		}
 	}
 
-	private void ResolveMatchedMember(ulong contentId, ulong lodestoneId, SocialGroupKind kind)
+	private void ResolveMatchedMember(ulong contentId, ulong lodestoneId)
 	{
 		var pinnedLodestoneId = echoList.TryGetByContentId(contentId)?.LodestoneId;
 		if (pinnedLodestoneId != null && pinnedLodestoneId != lodestoneId)
@@ -587,13 +660,9 @@ public sealed class GroupSearchService(
 			return;
 		}
 
-		var now = DateTime.UtcNow;
-		var isPvpTeam = kind == SocialGroupKind.PvpTeam;
 		characterDirectory.ClaimLodestoneId(
-			contentId, lodestoneId,
-			isPvpTeam ? NearbyLookupState.Pending : NearbyLookupState.Found,
-			releaseOthers: pinnedLodestoneId == lodestoneId, now,
-			dueAtUtc: isPvpTeam ? now : null, clearOverride: !isPvpTeam);
+			contentId, lodestoneId, NearbyLookupState.Found,
+			releaseOthers: pinnedLodestoneId == lodestoneId, DateTime.UtcNow);
 	}
 
 	#endregion

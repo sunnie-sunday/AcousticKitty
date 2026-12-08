@@ -90,6 +90,22 @@ public sealed partial class LodestoneCache : IDisposable
 				.ToArray(),
 			Array.Empty<ulong>());
 
+	public IReadOnlySet<ulong> GetProfileFetchedSince(
+		IEnumerable<ulong> lodestoneIds, DateTime sinceUtc) =>
+		lodestoneIds.Distinct().Chunk(BulkQueryBatchSize)
+			.SelectMany(chunk => this.Read(
+				() => this.connection
+					.QueryScalars<long>(
+						"SELECT LodestoneId FROM ResolvedCharacters WHERE ProfileFetchedAt >= ? " +
+						$"AND LodestoneId IN ({SqlText.Placeholders(chunk.Length)})",
+						chunk.Select(id => (object)(long)id)
+							.Prepend(UtcTimestamp.ToStored(sinceUtc))
+							.ToArray())
+					.Select(id => (ulong)id)
+					.ToArray(),
+				Array.Empty<ulong>()))
+			.ToHashSet();
+
 	public IReadOnlyList<ResolvedCharacterEntry> FindByNames(
 		IEnumerable<(string Name, uint HomeWorldId)> names) =>
 		names.Distinct().Chunk(BulkQueryBatchSize)
