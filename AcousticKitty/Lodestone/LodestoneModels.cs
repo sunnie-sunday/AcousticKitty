@@ -5,23 +5,39 @@
 
 using System;
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
+using AcousticKitty.Common;
 
 namespace AcousticKitty.Lodestone;
 
-public sealed record LodestoneProfile(
-	ulong LodestoneId,
-	string Name,
-	uint HomeWorldId,
-	string? AvatarUrlHash,
-	bool IsPartiallyPrivate,
-	ulong? FreeCompanyId,
-	string? FreeCompanyName)
+public sealed record LodestoneProfile
 {
-	public static LodestoneProfile BuildPartial(
+	public LodestoneProfile(
 		ulong lodestoneId, string name, uint homeWorldId, string? avatarUrlHash,
-		ulong? freeCompanyId, string? freeCompanyName, bool isPrivate) =>
-		new(lodestoneId, name, homeWorldId, avatarUrlHash, IsPartiallyPrivate: isPrivate,
-			freeCompanyId, freeCompanyName);
+		bool isPartiallyPrivate, ulong? freeCompanyId, string? freeCompanyName)
+	{
+		var freeCompanyOnOwnWorld = freeCompanyId is not { } id ||
+			FreeCompanyIds.HomeWorldId(id) == homeWorldId;
+		this.LodestoneId = lodestoneId;
+		this.Name = name;
+		this.HomeWorldId = homeWorldId;
+		this.AvatarUrlHash = avatarUrlHash;
+		this.IsPartiallyPrivate = isPartiallyPrivate;
+		this.FreeCompanyId = freeCompanyOnOwnWorld ? freeCompanyId : null;
+		this.FreeCompanyName = freeCompanyOnOwnWorld ? freeCompanyName : null;
+		this.IsFreeCompanyKnown = !isPartiallyPrivate && freeCompanyOnOwnWorld;
+	}
+
+	public ulong LodestoneId { get; }
+	public string Name { get; }
+	public uint HomeWorldId { get; }
+	public string? AvatarUrlHash { get; }
+	public bool IsPartiallyPrivate { get; }
+	public ulong? FreeCompanyId { get; }
+	public string? FreeCompanyName { get; }
+
+	[JsonIgnore]
+	public bool IsFreeCompanyKnown { get; }
 }
 
 public enum SocialGroupKind
@@ -72,9 +88,9 @@ public sealed record ResolvedCharacterEntry(
 	string? FreeCompanyName)
 {
 	public LodestoneProfile ToProfile(bool isPrivate) =>
-		LodestoneProfile.BuildPartial(
-			this.LodestoneId, this.Name, this.HomeWorldId, this.AvatarUrlHash, this.FreeCompanyId,
-			this.FreeCompanyName, isPrivate);
+		new(
+			this.LodestoneId, this.Name, this.HomeWorldId, this.AvatarUrlHash, isPrivate,
+			this.FreeCompanyId, this.FreeCompanyName);
 }
 
 public sealed record PinnedProfileSnapshot(LodestoneProfile Profile, DateTime? ParsedAtUtc);

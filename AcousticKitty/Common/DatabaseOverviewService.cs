@@ -349,7 +349,7 @@ public sealed class DatabaseOverviewService
 		known != null ? $"c{known.Data.ContentId}" : $"l{lodestoneId}";
 
 	private static LodestoneProfile BuildReportProfile(PinnedCharacter pin) =>
-		LodestoneProfile.BuildPartial(
-			pin.LodestoneId, pin.Name, pin.HomeWorldId, pin.AvatarUrlHash, pin.FreeCompanyId,
-			pin.FreeCompanyName, isPrivate: false);
+		new(
+			pin.LodestoneId, pin.Name, pin.HomeWorldId, pin.AvatarUrlHash,
+			isPartiallyPrivate: false, pin.FreeCompanyId, pin.FreeCompanyName);
 }

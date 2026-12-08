@@ -436,9 +436,9 @@ public sealed class GroupSearchService(
 
 			if (ownNameWorldKey != null && nameWorldKey == ownNameWorldKey)
 			{
-				viewModel.Profile = LodestoneProfile.BuildPartial(
+				viewModel.Profile = new LodestoneProfile(
 					entry.CharacterId, entry.Name, entry.HomeWorldId, entry.AvatarUrlHash,
-					entry.FreeCompanyId, entry.FreeCompanyName, isPrivate: false);
+					isPartiallyPrivate: false, entry.FreeCompanyId, entry.FreeCompanyName);
 				collected.Add(viewModel);
 				continue;
 			}
@@ -572,9 +572,9 @@ public sealed class GroupSearchService(
 			}
 			else
 			{
-				member.Profile = LodestoneProfile.BuildPartial(
+				member.Profile = new LodestoneProfile(
 					entry.CharacterId, entry.Name, entry.HomeWorldId, entry.AvatarUrlHash,
-					entry.FreeCompanyId, entry.FreeCompanyName, isPrivate);
+					isPrivate, entry.FreeCompanyId, entry.FreeCompanyName);
 			}
 		}
 	}

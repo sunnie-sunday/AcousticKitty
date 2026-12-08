@@ -142,7 +142,7 @@ public sealed partial class LodestoneCache : IDisposable
 		this.Write(() => this.connection.RunInTransaction(() => this.Upsert(
 			profile.LodestoneId, profile.Name, profile.HomeWorldId, fetchedAtUtc,
 			profile.AvatarUrlHash, profile.FreeCompanyId, profile.FreeCompanyName,
-			freeCompanyKnown: !profile.IsPartiallyPrivate, profileFetchedAtUtc: fetchedAtUtc)));
+			freeCompanyKnown: profile.IsFreeCompanyKnown, profileFetchedAtUtc: fetchedAtUtc)));
 
 	public IReadOnlyList<ResolvedCharacterEntry> GetResolvedForLodestoneIds(
 		IEnumerable<ulong> lodestoneIds) =>
@@ -176,7 +176,7 @@ public sealed partial class LodestoneCache : IDisposable
 		}
 	}
 
-	public void SavePinnedProfileSnapshot(
+	private void SavePinnedProfileSnapshot(
 		ulong lodestoneId, LodestoneProfile profile, DateTime? parsedAtUtc)
 	{
 		if (profile.LodestoneId != lodestoneId)

@@ -225,13 +225,13 @@ public static class LodestoneParser
 		var freeCompanyId = ParseTrailingId(fcLink?.GetAttributeValue("href", null), "freecompany");
 
 		return new LodestoneProfile(
-			LodestoneId: lodestoneId,
-			Name: name,
-			HomeWorldId: worldId,
-			AvatarUrlHash: avatarUrlHash,
-			IsPartiallyPrivate: isPartiallyPrivate,
-			FreeCompanyId: freeCompanyId,
-			FreeCompanyName: string.IsNullOrEmpty(freeCompanyName) ? null : freeCompanyName);
+			lodestoneId: lodestoneId,
+			name: name,
+			homeWorldId: worldId,
+			avatarUrlHash: avatarUrlHash,
+			isPartiallyPrivate: isPartiallyPrivate,
+			freeCompanyId: freeCompanyId,
+			freeCompanyName: string.IsNullOrEmpty(freeCompanyName) ? null : freeCompanyName);
 	}
 
 	#endregion
