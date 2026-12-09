@@ -154,18 +154,21 @@ public static class LodestoneParser
 			}
 
 			var name = CleanText(nameNode.InnerText) ?? string.Empty;
-			var (world, dataCenterText) = SplitGroupWorldOrDataCenter(worldText);
+			var (world, placeText) = SplitGroupWorldAndPlace(worldText);
 			var worldId = world != null
 				? GameDataResolver.TryResolveWorldId(dataManager, world)
 					?? throw new LodestoneDataResolutionException(world)
 				: (uint?)null;
-			var dataCenterId = GameDataResolver.TryResolveDataCenterId(dataManager, dataCenterText)
-				?? throw new LodestoneDataResolutionException(dataCenterText);
+			var dataCenterId = GameDataResolver.TryResolveDataCenterId(dataManager, placeText);
+			var regionId = dataCenterId == null
+				? GameDataResolver.TryResolveRegionId(dataManager, placeText)
+					?? throw new LodestoneDataResolutionException(placeText)
+				: (uint?)null;
 			IReadOnlyList<string> iconUrls = sharedIconUrl != null
 				? new[] { sharedIconUrl }
 				: ParseGroupCrestLayers(entry, kind);
 			results.Add(new GroupSearchResult(
-				segments[groupIndex + 1], name, worldId, dataCenterId, iconUrls));
+				segments[groupIndex + 1], name, worldId, dataCenterId, regionId, iconUrls));
 		}
 
 		return results;
@@ -305,7 +308,7 @@ public static class LodestoneParser
 			: (worldText, string.Empty);
 	}
 
-	private static (string? World, string DataCenter) SplitGroupWorldOrDataCenter(string text)
+	private static (string? World, string Place) SplitGroupWorldAndPlace(string text)
 	{
 		var match = WorldDataCenterRegex.Match(text);
 		return match.Success

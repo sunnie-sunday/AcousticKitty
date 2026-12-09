@@ -11,6 +11,7 @@ using System.Net;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
+using AcousticKitty.Common;
 using Dalamud.Plugin.Services;
 
 namespace AcousticKitty.Lodestone;
@@ -39,7 +40,7 @@ public interface ILodestoneClient
 	Task<IReadOnlyList<GroupSearchResult>> SearchGroupAsync(
 		SocialGroupKind kind,
 		string name,
-		string? worldOrDataCenter,
+		string? dataCenterOrRegion,
 		IDataManager dataManager,
 		CancellationToken cancellationToken);
 
@@ -117,16 +118,18 @@ public sealed class LodestoneClient(IPluginLog log)
 	public async Task<IReadOnlyList<GroupSearchResult>> SearchGroupAsync(
 		SocialGroupKind kind,
 		string name,
-		string? worldOrDataCenter,
+		string? dataCenterOrRegion,
 		IDataManager dataManager,
 		CancellationToken cancellationToken)
 	{
-		var paramName = kind is SocialGroupKind.CrossWorldLinkshell or SocialGroupKind.PvpTeam
-			? "dcname"
-			: "worldname";
-		var filter = string.IsNullOrWhiteSpace(worldOrDataCenter)
+		var byRegion = kind.BelongsToRegion();
+		var paramName = byRegion ? "dcname" : "worldname";
+		var filter = string.IsNullOrWhiteSpace(dataCenterOrRegion)
 			? string.Empty
-			: Uri.EscapeDataString($"_dc_{worldOrDataCenter}");
+			: Uri.EscapeDataString(byRegion
+				? "_region_" + (GameDataResolver.TryResolveRegionId(dataManager, dataCenterOrRegion)
+					?? throw new LodestoneDataResolutionException(dataCenterOrRegion))
+				: $"_dc_{dataCenterOrRegion}");
 		var url = $"https://{Host}/lodestone/{GetGroupUrlSegment(kind)}/" +
 			$"?q={Uri.EscapeDataString(name)}&{paramName}={filter}";
 

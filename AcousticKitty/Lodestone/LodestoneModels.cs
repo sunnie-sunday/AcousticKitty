@@ -58,6 +58,9 @@ public static class SocialGroupKindExtensions
 		SocialGroupKind.PvpTeam => "PvP Team",
 		_ => kind.ToString(),
 	};
+
+	public static bool BelongsToRegion(this SocialGroupKind kind) =>
+		kind is SocialGroupKind.CrossWorldLinkshell or SocialGroupKind.PvpTeam;
 }
 
 public enum GroupSearchMode
@@ -67,7 +70,12 @@ public enum GroupSearchMode
 }
 
 public sealed record GroupSearchResult(
-	string Id, string Name, uint? WorldId, uint DataCenterId, IReadOnlyList<string> IconUrls);
+	string Id,
+	string Name,
+	uint? WorldId,
+	uint? DataCenterId,
+	uint? RegionId,
+	IReadOnlyList<string> IconUrls);
 
 public sealed record GroupRoster(
 	string? FreeCompanyName,

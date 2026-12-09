@@ -71,12 +71,12 @@ public sealed class GroupSearchService(
 		SocialGroupKind kind,
 		GroupSearchMode mode,
 		string nameOrId,
-		string? worldOrDataCenter)
+		string? dataCenterOrRegion)
 	{
 		this.currentKind = kind;
 		this.groupMatches = Array.Empty<GroupSearchResult>();
 		this.members = Array.Empty<GroupMemberViewModel>();
-		this.Restart(ct => this.RunSearchAsync(kind, mode, nameOrId, worldOrDataCenter, ct));
+		this.Restart(ct => this.RunSearchAsync(kind, mode, nameOrId, dataCenterOrRegion, ct));
 	}
 
 	public void SelectGroup(GroupSearchResult group) =>
@@ -243,7 +243,7 @@ public sealed class GroupSearchService(
 		SocialGroupKind kind,
 		GroupSearchMode mode,
 		string nameOrId,
-		string? worldOrDataCenter,
+		string? dataCenterOrRegion,
 		CancellationToken cancellationToken)
 	{
 		if (mode == GroupSearchMode.Id)
@@ -255,7 +255,7 @@ public sealed class GroupSearchService(
 
 		this.state = GroupSearchState.SearchingGroups;
 		var matches = await client
-			.SearchGroupAsync(kind, nameOrId.Trim(), worldOrDataCenter, dataManager, cancellationToken)
+			.SearchGroupAsync(kind, nameOrId.Trim(), dataCenterOrRegion, dataManager, cancellationToken)
 			.ConfigureAwait(false);
 
 		if (matches.Count == 0)

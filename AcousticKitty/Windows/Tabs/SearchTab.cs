@@ -34,11 +34,14 @@ internal sealed class SearchTab(Plugin plugin)
 
 	private readonly string[] dataCenterOptions =
 		["(Any)", .. GameDataResolver.GetAllDataCenterNames(Plugin.DataManager)];
+	private readonly string[] regionOptions =
+		["(Any)", .. GameDataResolver.GetAllRegionNames(Plugin.DataManager)];
 
 	private int groupKindIndex;
 	private int searchModeIndex;
 	private string nameInput = string.Empty;
 	private int dataCenterIndex;
+	private int regionIndex;
 	private string idInput = string.Empty;
 	private string membersNameFilter = string.Empty;
 	private int membersPage;
@@ -52,12 +55,16 @@ internal sealed class SearchTab(Plugin plugin)
 		ImGui.Combo("Group Type", ref this.groupKindIndex, GroupKindNames, GroupKindNames.Length);
 		ImGui.Combo("Search By", ref this.searchModeIndex, SearchModeNames, SearchModeNames.Length);
 
+		var byRegion = GroupKinds[this.groupKindIndex].BelongsToRegion();
+		var areaOptions = byRegion ? this.regionOptions : this.dataCenterOptions;
+		ref var areaIndex = ref byRegion ? ref this.regionIndex : ref this.dataCenterIndex;
+
 		if (this.searchModeIndex == (int)GroupSearchMode.Name)
 		{
 			ImGui.InputText("Name", ref this.nameInput, 128);
 			ImGui.Combo(
-				"Data Center (optional)", ref this.dataCenterIndex, this.dataCenterOptions,
-				this.dataCenterOptions.Length);
+				byRegion ? "Region (optional)" : "Data Center (optional)", ref areaIndex,
+				areaOptions, areaOptions.Length);
 		}
 		else
 		{
@@ -70,12 +77,10 @@ internal sealed class SearchTab(Plugin plugin)
 			var kind = GroupKinds[this.groupKindIndex];
 			var mode = (GroupSearchMode)this.searchModeIndex;
 			var nameOrId = mode == GroupSearchMode.Name ? this.nameInput.Trim() : this.idInput.Trim();
-			var worldOrDataCenter = this.dataCenterIndex == 0
-				? null
-				: this.dataCenterOptions[this.dataCenterIndex];
+			var dataCenterOrRegion = areaIndex == 0 ? null : areaOptions[areaIndex];
 			if (!string.IsNullOrEmpty(nameOrId))
 			{
-				search.StartSearch(kind, mode, nameOrId, worldOrDataCenter);
+				search.StartSearch(kind, mode, nameOrId, dataCenterOrRegion);
 			}
 		}
 
@@ -143,10 +148,14 @@ internal sealed class SearchTab(Plugin plugin)
 	private void DrawGroupMatchRow(GroupSearchResult match)
 	{
 		var dataManager = Plugin.DataManager;
-		var dataCenter = GameDataResolver.ResolveDataCenterNameById(dataManager, match.DataCenterId);
+		var place = match.DataCenterId is { } dataCenterId
+			? GameDataResolver.ResolveDataCenterNameById(dataManager, dataCenterId)
+			: match.RegionId is { } regionId
+				? GameDataResolver.ResolveRegionName(dataManager, regionId)
+				: string.Empty;
 		var worldLine = match.WorldId is { } worldId
-			? $"{GameDataResolver.ResolveWorldName(dataManager, worldId)} [{dataCenter}]"
-			: $"[{dataCenter}]";
+			? $"{GameDataResolver.ResolveWorldName(dataManager, worldId)} [{place}]"
+			: $"[{place}]";
 
 		var rowStart = ImGui.GetCursorScreenPos();
 		var rowWidth = ImGui.GetContentRegionAvail().X;
