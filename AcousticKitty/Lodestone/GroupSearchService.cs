@@ -39,10 +39,13 @@ public sealed class GroupSearchService(
 
 	private volatile GroupSearchState state = GroupSearchState.Idle;
 	private string? errorMessage;
-	private IReadOnlyList<GroupSearchResult> groupMatches = Array.Empty<GroupSearchResult>();
+	private volatile GroupSearchPage? matchPage;
+	private volatile GroupSearchResult? selectedGroup;
 	private volatile IReadOnlyList<GroupMemberViewModel> members = Array.Empty<GroupMemberViewModel>();
 	private volatile ProfileFetchProgress? profileProgress;
 	private SocialGroupKind currentKind;
+	private string currentQuery = string.Empty;
+	private string? currentDataCenterOrRegion;
 	private readonly object runGate = new();
 	private CancellationTokenSource? searchCts;
 	private int resolvedHiddenCount;
@@ -53,7 +56,8 @@ public sealed class GroupSearchService(
 
 	public string? ErrorMessage => this.errorMessage;
 
-	public IReadOnlyList<GroupSearchResult> GroupMatches => this.groupMatches;
+	public GroupSearchPage? MatchPage => this.matchPage;
+	public GroupSearchResult? SelectedGroup => this.selectedGroup;
 	public IReadOnlyList<GroupMemberViewModel> Members => this.members;
 	public ProfileFetchProgress? ProfileProgress => this.profileProgress;
 
@@ -77,16 +81,34 @@ public sealed class GroupSearchService(
 		string? dataCenterOrRegion)
 	{
 		this.currentKind = kind;
+		this.currentQuery = nameOrId.Trim();
+		this.currentDataCenterOrRegion = dataCenterOrRegion;
 		this.Restart(
 			mode == GroupSearchMode.Id
 				? GroupSearchState.FetchingRoster
 				: GroupSearchState.SearchingGroups,
-			ct => this.RunSearchAsync(kind, mode, nameOrId, dataCenterOrRegion, ct));
+			newSearch: true,
+			selected: null,
+			ct => this.RunSearchAsync(kind, mode, this.currentQuery, dataCenterOrRegion, 1, ct));
+	}
+
+	public void ShowMatchesPage(int page)
+	{
+		var (kind, query, dataCenterOrRegion) =
+			(this.currentKind, this.currentQuery, this.currentDataCenterOrRegion);
+		this.Restart(
+			GroupSearchState.SearchingGroups,
+			newSearch: false,
+			selected: null,
+			ct => this.RunSearchAsync(
+				kind, GroupSearchMode.Name, query, dataCenterOrRegion, page, ct));
 	}
 
 	public void SelectGroup(GroupSearchResult group) =>
 		this.Restart(
 			GroupSearchState.FetchingRoster,
+			newSearch: false,
+			selected: group,
 			ct => this.RunRosterAsync(this.currentKind, group.Id, ct, group.Name));
 
 	public void Cancel()
@@ -217,7 +239,11 @@ public sealed class GroupSearchService(
 
 	#region Private Implementation
 
-	private void Restart(GroupSearchState initialState, Func<CancellationToken, Task> work)
+	private void Restart(
+		GroupSearchState initialState,
+		bool newSearch,
+		GroupSearchResult? selected,
+		Func<CancellationToken, Task> work)
 	{
 		CancellationTokenSource cts;
 		lock (this.runGate)
@@ -226,7 +252,12 @@ public sealed class GroupSearchService(
 			cts = new CancellationTokenSource();
 			this.searchCts = cts;
 			this.errorMessage = null;
-			this.groupMatches = Array.Empty<GroupSearchResult>();
+			if (newSearch)
+			{
+				this.matchPage = null;
+			}
+
+			this.selectedGroup = selected;
 			this.members = Array.Empty<GroupMemberViewModel>();
 			this.profileProgress = null;
 			this.state = initialState;
@@ -278,37 +309,39 @@ public sealed class GroupSearchService(
 		GroupSearchMode mode,
 		string nameOrId,
 		string? dataCenterOrRegion,
+		int page,
 		CancellationToken cancellationToken)
 	{
 		if (mode == GroupSearchMode.Id)
 		{
-			await this.RunRosterAsync(kind, nameOrId.Trim(), cancellationToken)
-				.ConfigureAwait(false);
+			await this.RunRosterAsync(kind, nameOrId, cancellationToken).ConfigureAwait(false);
 			return;
 		}
 
 		var matches = await client
-			.SearchGroupAsync(kind, nameOrId.Trim(), dataCenterOrRegion, dataManager, cancellationToken)
+			.SearchGroupAsync(kind, nameOrId, dataCenterOrRegion, page, dataManager, cancellationToken)
 			.ConfigureAwait(false);
 
-		if (matches.Count == 0)
+		if (matches.Results.Count == 0)
 		{
 			this.PublishIfCurrent(
 				cancellationToken, () => this.state = GroupSearchState.NotFound);
 			return;
 		}
 
-		if (matches.Count > 1)
+		if (matches.Results.Count > 1 || matches.PageCount > 1)
 		{
 			this.PublishIfCurrent(cancellationToken, () =>
 			{
-				this.groupMatches = matches;
+				this.matchPage = matches;
 				this.state = GroupSearchState.AwaitingSelection;
 			});
 			return;
 		}
 
-		await this.RunRosterAsync(kind, matches[0].Id, cancellationToken, matches[0].Name)
+		var match = matches.Results[0];
+		this.PublishIfCurrent(cancellationToken, () => this.selectedGroup = match);
+		await this.RunRosterAsync(kind, match.Id, cancellationToken, match.Name)
 			.ConfigureAwait(false);
 	}
 

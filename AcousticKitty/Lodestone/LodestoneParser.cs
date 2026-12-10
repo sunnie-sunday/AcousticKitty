@@ -5,6 +5,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
 using AcousticKitty.Common;
@@ -95,9 +96,32 @@ public static class LodestoneParser
 		return null;
 	}
 
-	public static IReadOnlyList<GroupSearchResult> ParseGroupSearchResults(
+	public static GroupSearchPage ParseGroupSearchPage(
 		IDataManager dataManager,
 		string html,
+		SocialGroupKind kind)
+	{
+		var doc = new HtmlDocument();
+		doc.LoadHtml(html);
+
+		var results = ParseGroupSearchResults(dataManager, doc, kind);
+		var (page, pageCount) = ReadPager(doc) ?? (1, 1);
+		var totalText = doc.DocumentNode
+			.SelectSingleNode($"//div[{HasClass("parts__total")}]")
+			?.InnerText;
+		var totalMatch = totalText != null ? Regex.Match(totalText, @"^\s*([\d,]+)\s+Total") : null;
+		var total = totalMatch is { Success: true } &&
+			int.TryParse(
+				totalMatch.Groups[1].Value, NumberStyles.AllowThousands,
+				CultureInfo.InvariantCulture, out var parsedTotal)
+			? parsedTotal
+			: results.Count;
+		return new GroupSearchPage(results, page, pageCount, total);
+	}
+
+	private static IReadOnlyList<GroupSearchResult> ParseGroupSearchResults(
+		IDataManager dataManager,
+		HtmlDocument doc,
 		SocialGroupKind kind)
 	{
 		var (anchorClass, boxClass, urlSegment) = kind switch
@@ -116,9 +140,6 @@ public static class LodestoneParser
 			SocialGroupKind.CrossWorldLinkshell => CrossWorldLinkshellIconUrl,
 			_ => null,
 		};
-
-		var doc = new HtmlDocument();
-		doc.LoadHtml(html);
 
 		var entryLinks = doc.DocumentNode.SelectNodes(
 			$"//div[{HasClass("entry")}]/a[{HasClass(anchorClass)}]");
@@ -178,19 +199,22 @@ public static class LodestoneParser
 	{
 		var doc = new HtmlDocument();
 		doc.LoadHtml(html);
+		return ReadPager(doc)?.Count ?? 1;
+	}
 
+	private static (int Current, int Count)? ReadPager(HtmlDocument doc)
+	{
 		var pagerText = doc.DocumentNode
 			.SelectSingleNode($"//li[{HasClass("btn__pager__current")}]")
 			?.InnerText;
-		if (pagerText == null)
-		{
-			return 1;
-		}
-
-		var match = Regex.Match(pagerText, @"of\s+(\d+)");
-		return match.Success && int.TryParse(match.Groups[1].Value, out var totalPages)
-			? totalPages
-			: 1;
+		var match = pagerText != null
+			? Regex.Match(pagerText, @"Page\s+(\d+)\s+of\s+(\d+)")
+			: null;
+		return match is { Success: true } &&
+			int.TryParse(match.Groups[1].Value, out var current) &&
+			int.TryParse(match.Groups[2].Value, out var count)
+				? (current, count)
+				: null;
 	}
 
 	public static string? ParseFreeCompanyName(string html)

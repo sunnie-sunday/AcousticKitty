@@ -37,10 +37,11 @@ public interface ILodestoneClient
 		IDataManager dataManager,
 		CancellationToken cancellationToken);
 
-	Task<IReadOnlyList<GroupSearchResult>> SearchGroupAsync(
+	Task<GroupSearchPage> SearchGroupAsync(
 		SocialGroupKind kind,
 		string name,
 		string? dataCenterOrRegion,
+		int page,
 		IDataManager dataManager,
 		CancellationToken cancellationToken);
 
@@ -115,10 +116,11 @@ public sealed class LodestoneClient(IPluginLog log)
 		return LodestoneParser.ParseProfile(dataManager, html, lodestoneId);
 	}
 
-	public async Task<IReadOnlyList<GroupSearchResult>> SearchGroupAsync(
+	public async Task<GroupSearchPage> SearchGroupAsync(
 		SocialGroupKind kind,
 		string name,
 		string? dataCenterOrRegion,
+		int page,
 		IDataManager dataManager,
 		CancellationToken cancellationToken)
 	{
@@ -131,11 +133,11 @@ public sealed class LodestoneClient(IPluginLog log)
 					?? throw new LodestoneDataResolutionException(dataCenterOrRegion))
 				: $"_dc_{dataCenterOrRegion}");
 		var url = $"https://{Host}/lodestone/{GetGroupUrlSegment(kind)}/" +
-			$"?q={Uri.EscapeDataString(name)}&{paramName}={filter}";
+			$"?q={Uri.EscapeDataString(name)}&{paramName}={filter}&page={page}";
 
 		var html = await this.GetStringAsync(url, this.rosterRateLimiter, cancellationToken)
 			.ConfigureAwait(false);
-		return LodestoneParser.ParseGroupSearchResults(dataManager, html, kind);
+		return LodestoneParser.ParseGroupSearchPage(dataManager, html, kind);
 	}
 
 	public async Task<GroupRoster> GetGroupRosterAsync(

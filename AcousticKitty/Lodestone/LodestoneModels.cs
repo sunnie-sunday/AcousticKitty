@@ -77,6 +77,9 @@ public sealed record GroupSearchResult(
 	uint? RegionId,
 	IReadOnlyList<string> IconUrls);
 
+public sealed record GroupSearchPage(
+	IReadOnlyList<GroupSearchResult> Results, int Page, int PageCount, int Total);
+
 public sealed record GroupRoster(
 	string? FreeCompanyName,
 	IReadOnlyList<MemberListEntry> Members,

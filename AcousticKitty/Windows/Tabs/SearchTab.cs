@@ -5,7 +5,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Numerics;
 using AcousticKitty.Character;
 using AcousticKitty.Common;
@@ -19,6 +18,7 @@ namespace AcousticKitty.Windows.Tabs;
 internal sealed class SearchTab(Plugin plugin)
 {
 	private const int PageSize = 50;
+	private const int MaxListedGroups = 1000;
 
 	private static readonly SocialGroupKind[] GroupKinds =
 	[
@@ -115,15 +115,8 @@ internal sealed class SearchTab(Plugin plugin)
 				ImGui.TextColored(ImGuiColors.ErrorForeground, "Something went wrong:");
 				ImGui.TextWrapped(search.ErrorMessage ?? "Unknown error.");
 				return;
-			case GroupSearchState.AwaitingSelection:
-				ImGui.TextWrapped("Multiple groups matched - pick one:");
-				ImGui.Spacing();
-
-				foreach (var match in search.GroupMatches.Take(50))
-				{
-					this.DrawGroupMatchRow(match);
-				}
-
+			case GroupSearchState.AwaitingSelection when search.MatchPage is { } matchPage:
+				this.DrawMatchPage(matchPage);
 				return;
 			case GroupSearchState.FetchingRoster:
 				ImGui.TextWrapped($"Fetching roster... ({search.Members.Count} members so far)");
@@ -157,6 +150,26 @@ internal sealed class SearchTab(Plugin plugin)
 		this.membersPage = 0;
 	}
 
+	private void DrawMatchPage(GroupSearchPage matchPage)
+	{
+		var listedNote = matchPage.Total > MaxListedGroups
+			? $" The Lodestone lists the first {MaxListedGroups}."
+			: string.Empty;
+		ImGui.TextWrapped($"{matchPage.Total} groups found, pick one.{listedNote}");
+		ImGui.Spacing();
+
+		PagedList.DrawScrollableList(
+			"GroupMatches", matchPage.Results.Count, matchPage.Results, "No groups on this page.",
+			this.DrawGroupMatchRow);
+
+		var page = matchPage.Page - 1;
+		PagedList.DrawPager(ref page, matchPage.PageCount, "GroupMatches");
+		if (page != matchPage.Page - 1)
+		{
+			plugin.GroupSearchService.ShowMatchesPage(page + 1);
+		}
+	}
+
 	private void DrawGroupMatchRow(GroupSearchResult match)
 	{
 		var dataManager = Plugin.DataManager;
@@ -187,8 +200,6 @@ internal sealed class SearchTab(Plugin plugin)
 			this.ResetMembersView();
 			plugin.GroupSearchService.SelectGroup(match);
 		}
-
-		ImGui.Separator();
 	}
 
 	private void DrawMemberRow(GroupMemberViewModel member)
