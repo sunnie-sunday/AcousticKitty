@@ -42,6 +42,7 @@ public sealed class GroupSearchService(
 	private IReadOnlyList<GroupSearchResult> groupMatches = Array.Empty<GroupSearchResult>();
 	private volatile IReadOnlyList<GroupMemberViewModel> members = Array.Empty<GroupMemberViewModel>();
 	private SocialGroupKind currentKind;
+	private readonly object runGate = new();
 	private CancellationTokenSource? searchCts;
 	private int resolvedHiddenCount;
 
@@ -74,18 +75,25 @@ public sealed class GroupSearchService(
 		string? dataCenterOrRegion)
 	{
 		this.currentKind = kind;
-		this.groupMatches = Array.Empty<GroupSearchResult>();
-		this.members = Array.Empty<GroupMemberViewModel>();
-		this.Restart(ct => this.RunSearchAsync(kind, mode, nameOrId, dataCenterOrRegion, ct));
+		this.Restart(
+			mode == GroupSearchMode.Id
+				? GroupSearchState.FetchingRoster
+				: GroupSearchState.SearchingGroups,
+			ct => this.RunSearchAsync(kind, mode, nameOrId, dataCenterOrRegion, ct));
 	}
 
 	public void SelectGroup(GroupSearchResult group) =>
-		this.Restart(ct => this.RunRosterAsync(this.currentKind, group.Id, ct, group.Name));
+		this.Restart(
+			GroupSearchState.FetchingRoster,
+			ct => this.RunRosterAsync(this.currentKind, group.Id, ct, group.Name));
 
 	public void Cancel()
 	{
-		this.searchCts?.Cancel();
-		this.state = GroupSearchState.Idle;
+		lock (this.runGate)
+		{
+			this.searchCts?.Cancel();
+			this.state = GroupSearchState.Idle;
+		}
 	}
 
 	internal Task ForceResolveFreeCompanyRosterAsync(ulong freeCompanyId, string freeCompanyName) =>
@@ -207,13 +215,32 @@ public sealed class GroupSearchService(
 
 	#region Private Implementation
 
-	private void Restart(Func<CancellationToken, Task> work)
+	private void Restart(GroupSearchState initialState, Func<CancellationToken, Task> work)
 	{
-		this.searchCts?.Cancel();
-		var cts = new CancellationTokenSource();
-		this.searchCts = cts;
-		this.errorMessage = null;
+		CancellationTokenSource cts;
+		lock (this.runGate)
+		{
+			this.searchCts?.Cancel();
+			cts = new CancellationTokenSource();
+			this.searchCts = cts;
+			this.errorMessage = null;
+			this.groupMatches = Array.Empty<GroupSearchResult>();
+			this.members = Array.Empty<GroupMemberViewModel>();
+			this.state = initialState;
+		}
+
 		_ = this.RunGuardedAsync(work, cts.Token);
+	}
+
+	private void PublishIfCurrent(CancellationToken cancellationToken, Action publish)
+	{
+		lock (this.runGate)
+		{
+			if (!cancellationToken.IsCancellationRequested)
+			{
+				publish();
+			}
+		}
 	}
 
 	private async Task RunGuardedAsync(
@@ -229,13 +256,17 @@ public sealed class GroupSearchService(
 		}
 		catch (LodestoneNotFoundException)
 		{
-			this.state = GroupSearchState.NotFound;
+			this.PublishIfCurrent(
+				cancellationToken, () => this.state = GroupSearchState.NotFound);
 		}
 		catch (Exception ex)
 		{
 			log.Error(ex, "Group search failed.");
-			this.errorMessage = ex.Message;
-			this.state = GroupSearchState.Error;
+			this.PublishIfCurrent(cancellationToken, () =>
+			{
+				this.errorMessage = ex.Message;
+				this.state = GroupSearchState.Error;
+			});
 		}
 	}
 
@@ -253,21 +284,24 @@ public sealed class GroupSearchService(
 			return;
 		}
 
-		this.state = GroupSearchState.SearchingGroups;
 		var matches = await client
 			.SearchGroupAsync(kind, nameOrId.Trim(), dataCenterOrRegion, dataManager, cancellationToken)
 			.ConfigureAwait(false);
 
 		if (matches.Count == 0)
 		{
-			this.state = GroupSearchState.NotFound;
+			this.PublishIfCurrent(
+				cancellationToken, () => this.state = GroupSearchState.NotFound);
 			return;
 		}
 
 		if (matches.Count > 1)
 		{
-			this.groupMatches = matches;
-			this.state = GroupSearchState.AwaitingSelection;
+			this.PublishIfCurrent(cancellationToken, () =>
+			{
+				this.groupMatches = matches;
+				this.state = GroupSearchState.AwaitingSelection;
+			});
 			return;
 		}
 
@@ -281,8 +315,9 @@ public sealed class GroupSearchService(
 		CancellationToken cancellationToken,
 		string? knownGroupName = null)
 	{
-		this.state = GroupSearchState.FetchingRoster;
-		this.groupMatches = Array.Empty<GroupSearchResult>();
+		var runMembers = new List<GroupMemberViewModel>();
+		this.PublishIfCurrent(
+			cancellationToken, () => this.state = GroupSearchState.FetchingRoster);
 
 		var knownFreeCompanyId = GroupSearchService.ParseFreeCompanyId(kind, groupId);
 		var fetch = this.TrackRosterFetch(kind, groupId, knownGroupName ?? groupId);
@@ -302,9 +337,11 @@ public sealed class GroupSearchService(
 							named = true;
 						}
 
-						this.AppendMembers(
+						runMembers.AddRange(this.ResolveEntries(
 							pageEntries, kind, knownFreeCompanyId, freeCompanyName ?? knownGroupName,
-							cancellationToken);
+							fromSearchTab: true, cancellationToken));
+						var published = runMembers.ToArray();
+						this.PublishIfCurrent(cancellationToken, () => this.members = published);
 					},
 					highPriority: true,
 					cancellationToken)
@@ -312,7 +349,8 @@ public sealed class GroupSearchService(
 			this.RecordRosterFetched(kind, groupId, knownFreeCompanyId, roster, startedUtc);
 			if (kind == SocialGroupKind.PvpTeam)
 			{
-				await this.FetchMemberProfilesAsync(cancellationToken).ConfigureAwait(false);
+				await this.FetchMemberProfilesAsync(runMembers, cancellationToken)
+					.ConfigureAwait(false);
 			}
 		}
 		catch (LodestoneNotFoundException)
@@ -325,13 +363,16 @@ public sealed class GroupSearchService(
 			this.UntrackRosterFetch(fetch);
 		}
 
-		this.state = this.members.Count == 0 ? GroupSearchState.NoMembers : GroupSearchState.Ready;
+		this.PublishIfCurrent(cancellationToken, () => this.state = runMembers.Count == 0
+			? GroupSearchState.NoMembers
+			: GroupSearchState.Ready);
 	}
 
-	private async Task FetchMemberProfilesAsync(CancellationToken cancellationToken)
+	private async Task FetchMemberProfilesAsync(
+		IReadOnlyList<GroupMemberViewModel> runMembers, CancellationToken cancellationToken)
 	{
 		var ownNameWorldKey = this.OwnNameWorldKey();
-		var candidates = this.members
+		var candidates = runMembers
 			.Where(member =>
 				member.KnownCharacter is not { LookupState: NearbyLookupState.AccessRestricted } &&
 				CharacterKey.Build(member.Entry.Name, member.Entry.HomeWorldId) != ownNameWorldKey)
@@ -464,19 +505,6 @@ public sealed class GroupSearchService(
 		{
 			this.activeRosterFetches.Remove(fetch);
 		}
-	}
-
-	private void AppendMembers(
-		IReadOnlyList<MemberListEntry> entries,
-		SocialGroupKind kind,
-		ulong? knownFreeCompanyId,
-		string? knownFreeCompanyName,
-		CancellationToken cancellationToken)
-	{
-		var resolved = this.ResolveEntries(
-			entries, kind, knownFreeCompanyId, knownFreeCompanyName, fromSearchTab: true,
-			cancellationToken);
-		this.members = this.members.Concat(resolved).ToArray();
 	}
 
 	private List<GroupMemberViewModel> ResolveEntries(

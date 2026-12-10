@@ -71,7 +71,7 @@ internal sealed class SearchTab(Plugin plugin)
 			ImGui.InputText("ID", ref this.idInput, 64);
 		}
 
-		ImGui.BeginDisabled(busy);
+		ImGui.BeginDisabled(search.State == GroupSearchState.SearchingGroups);
 		if (ImGui.Button("Search"))
 		{
 			var kind = GroupKinds[this.groupKindIndex];
@@ -80,6 +80,7 @@ internal sealed class SearchTab(Plugin plugin)
 			var dataCenterOrRegion = areaIndex == 0 ? null : areaOptions[areaIndex];
 			if (!string.IsNullOrEmpty(nameOrId))
 			{
+				this.ResetMembersView();
 				search.StartSearch(kind, mode, nameOrId, dataCenterOrRegion);
 			}
 		}
@@ -145,6 +146,12 @@ internal sealed class SearchTab(Plugin plugin)
 			ref this.membersNameFilter, ref this.membersPage, totalPages, "SearchResults");
 	}
 
+	private void ResetMembersView()
+	{
+		this.membersNameFilter = string.Empty;
+		this.membersPage = 0;
+	}
+
 	private void DrawGroupMatchRow(GroupSearchResult match)
 	{
 		var dataManager = Plugin.DataManager;
@@ -172,6 +179,7 @@ internal sealed class SearchTab(Plugin plugin)
 		var rowSize = new Vector2(rowWidth, rowHeight);
 		if (ImGui.Selectable($"##{match.Id}", false, ImGuiSelectableFlags.None, rowSize))
 		{
+			this.ResetMembersView();
 			plugin.GroupSearchService.SelectGroup(match);
 		}
 
