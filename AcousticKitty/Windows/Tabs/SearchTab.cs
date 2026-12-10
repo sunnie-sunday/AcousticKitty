@@ -50,7 +50,8 @@ internal sealed class SearchTab(Plugin plugin)
 	public void Draw()
 	{
 		var search = plugin.GroupSearchService;
-		var busy = search.State is GroupSearchState.SearchingGroups or GroupSearchState.FetchingRoster;
+		var busy = search.State is GroupSearchState.SearchingGroups or GroupSearchState.FetchingRoster
+			or GroupSearchState.FetchingProfiles;
 
 		ImGui.Combo("Group Type", ref this.groupKindIndex, GroupKindNames, GroupKindNames.Length);
 		ImGui.Combo("Search By", ref this.searchModeIndex, SearchModeNames, SearchModeNames.Length);
@@ -126,6 +127,10 @@ internal sealed class SearchTab(Plugin plugin)
 				return;
 			case GroupSearchState.FetchingRoster:
 				ImGui.TextWrapped($"Fetching roster... ({search.Members.Count} members so far)");
+				break;
+			case GroupSearchState.FetchingProfiles when search.ProfileProgress is { } progress:
+				ImGui.TextWrapped(
+					$"Fetching member profiles... ({progress.Done} of {progress.Total} done)");
 				break;
 		}
 
@@ -211,7 +216,7 @@ internal sealed class SearchTab(Plugin plugin)
 				ProfileView.ResolveAvatarUrl(member.Profile, member.Entry.AvatarUrlHash, fallbackWorld),
 				primaryLine,
 				badge,
-				IsBusy: false,
+				IsBusy: member.IsFetchingProfile,
 				statusMessage,
 				member.Profile is { } profile ? new Lazy<LodestoneProfile>(() => profile) : null,
 				member.KnownCharacter?.Data,

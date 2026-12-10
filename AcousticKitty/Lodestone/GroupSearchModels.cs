@@ -10,6 +10,7 @@ using AcousticKitty.Character;
 namespace AcousticKitty.Lodestone;
 
 public sealed record RosterFetch(SocialGroupKind Kind, string GroupId, string Name);
+public sealed record ProfileFetchProgress(int Done, int Total);
 
 public enum GroupSearchState
 {
@@ -17,6 +18,7 @@ public enum GroupSearchState
 	SearchingGroups,
 	AwaitingSelection,
 	FetchingRoster,
+	FetchingProfiles,
 	Ready,
 	NoMembers,
 	NotFound,
@@ -29,6 +31,7 @@ public sealed class GroupMemberViewModel(MemberListEntry entry)
 
 	public bool IsPinned { get; internal set; }
 	public bool IsConflicted { get; internal set; }
+	public bool IsFetchingProfile { get; internal set; }
 
 	public LodestoneProfile? Profile { get; internal set; }
 	public DateTime? ProfileParsedAtUtc { get; internal set; }

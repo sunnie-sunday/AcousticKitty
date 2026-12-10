@@ -41,6 +41,7 @@ public sealed class GroupSearchService(
 	private string? errorMessage;
 	private IReadOnlyList<GroupSearchResult> groupMatches = Array.Empty<GroupSearchResult>();
 	private volatile IReadOnlyList<GroupMemberViewModel> members = Array.Empty<GroupMemberViewModel>();
+	private volatile ProfileFetchProgress? profileProgress;
 	private SocialGroupKind currentKind;
 	private readonly object runGate = new();
 	private CancellationTokenSource? searchCts;
@@ -54,6 +55,7 @@ public sealed class GroupSearchService(
 
 	public IReadOnlyList<GroupSearchResult> GroupMatches => this.groupMatches;
 	public IReadOnlyList<GroupMemberViewModel> Members => this.members;
+	public ProfileFetchProgress? ProfileProgress => this.profileProgress;
 
 	public int ResolvedHiddenCount => Volatile.Read(ref this.resolvedHiddenCount);
 
@@ -226,6 +228,7 @@ public sealed class GroupSearchService(
 			this.errorMessage = null;
 			this.groupMatches = Array.Empty<GroupSearchResult>();
 			this.members = Array.Empty<GroupMemberViewModel>();
+			this.profileProgress = null;
 			this.state = initialState;
 		}
 
@@ -385,15 +388,27 @@ public sealed class GroupSearchService(
 			.Select(member => (member, false))
 			.ToArray());
 
-		foreach (var member in candidates)
+		var due = candidates
+			.Where(member => !recent.Contains(member.Entry.CharacterId))
+			.ToArray();
+		if (due.Length == 0)
 		{
-			var lodestoneId = member.Entry.CharacterId;
-			if (recent.Contains(lodestoneId))
-			{
-				continue;
-			}
+			return;
+		}
 
+		this.PublishIfCurrent(cancellationToken, () =>
+		{
+			this.profileProgress = new ProfileFetchProgress(0, due.Length);
+			this.state = GroupSearchState.FetchingProfiles;
+		});
+
+		for (var index = 0; index < due.Length; index++)
+		{
+			var member = due[index];
+			var lodestoneId = member.Entry.CharacterId;
+			var done = index + 1;
 			LodestoneProfile profile;
+			member.IsFetchingProfile = true;
 			try
 			{
 				profile = await client
@@ -419,6 +434,12 @@ public sealed class GroupSearchService(
 			{
 				log.Error(ex, $"Failed to fetch the profile of {member.Entry.Name} ({lodestoneId}).");
 				continue;
+			}
+			finally
+			{
+				member.IsFetchingProfile = false;
+				this.PublishIfCurrent(cancellationToken, () =>
+					this.profileProgress = new ProfileFetchProgress(done, due.Length));
 			}
 
 			var fetchedAtUtc = DateTime.UtcNow;
