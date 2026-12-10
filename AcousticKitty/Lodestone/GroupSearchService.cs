@@ -416,11 +416,6 @@ public sealed class GroupSearchService(
 		var recent = lodestoneCache.GetProfileFetchedSince(
 			candidates.Select(member => member.Entry.CharacterId),
 			DateTime.UtcNow - CharacterDirectory.RecheckCooldown);
-		this.ApplyStoredProfiles(candidates
-			.Where(member => member.Profile == null && recent.Contains(member.Entry.CharacterId))
-			.Select(member => (member, false))
-			.ToArray());
-
 		var due = candidates
 			.Where(member => !recent.Contains(member.Entry.CharacterId))
 			.ToArray();
@@ -656,11 +651,8 @@ public sealed class GroupSearchService(
 				(viewModel.KnownCharacter is { } pinCandidate &&
 					echoList.IsPinned(pinCandidate.Data.ContentId, null));
 
-			if (viewModel.IsPinned || viewModel.KnownCharacter != null)
-			{
-				profileMembers.Add((viewModel,
-					viewModel.KnownCharacter?.LookupState == NearbyLookupState.AccessRestricted));
-			}
+			profileMembers.Add((viewModel,
+				viewModel.KnownCharacter?.LookupState == NearbyLookupState.AccessRestricted));
 
 			collected.Add(viewModel);
 
