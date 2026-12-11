@@ -28,7 +28,8 @@ internal sealed record CharacterRowData(
 	IReadOnlyList<NameHistoryEntry>? NameHistory = null,
 	DateTime? ProfileParsedAtUtc = null,
 	bool ShowsOverride = false,
-	bool IsConflicted = false);
+	bool IsConflicted = false,
+	NearbyLookupState? LookupState = null);
 
 internal static class MemberRow
 {
@@ -38,9 +39,10 @@ internal static class MemberRow
 		var rowStart = ImGui.GetCursorScreenPos();
 		var rowWidth = ImGui.GetContentRegionAvail().X;
 
-		var background = row.IsConflicted ? ImGuiColors.InfoBackground
-			: row.IsPinned ? ImGuiColors.ErrorBackground
-			: (Vector4?)null;
+		var status = StatusBadge.Resolve(
+			row.IsConflicted, row.IsPinned, row.LookupState,
+			isMatched: row.CharacterData != null && row.Profile != null);
+		var background = StatusBadge.Background(status);
 
 		if (background != null)
 		{
@@ -50,8 +52,7 @@ internal static class MemberRow
 
 		if (!row.ShowsOverride)
 		{
-			StatusBadge.DrawOverlay(
-				row.Id, row.IsConflicted, row.IsPinned, rowStart, rowWidth);
+			StatusBadge.DrawOverlay(row.Id, status, rowStart, rowWidth);
 		}
 
 		ProfileView.DrawAvatar(plugin, row.AvatarUrl, 64f);

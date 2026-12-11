@@ -25,7 +25,8 @@ public sealed record DatabaseEntryViewModel(
 	string? AvatarUrlHash = null,
 	string? DataCenter = null,
 	IReadOnlyList<NameHistoryEntry>? NameHistory = null,
-	bool IsConflicted = false);
+	bool IsConflicted = false,
+	NearbyLookupState? LookupState = null);
 
 public sealed record DatabasePageRequest(string Filter, int Page, int Generation);
 

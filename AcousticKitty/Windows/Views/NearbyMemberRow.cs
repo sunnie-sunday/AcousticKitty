@@ -62,7 +62,8 @@ internal static class NearbyMemberRow
 				member.NameHistory,
 				member.ProfileParsedAtUtc,
 				showsOverride,
-				IsConflicted: member.IsConflicted));
+				IsConflicted: member.IsConflicted,
+				LookupState: member.KnownCharacter.LookupState));
 
 		var rowEndY = ImGui.GetCursorPosY();
 

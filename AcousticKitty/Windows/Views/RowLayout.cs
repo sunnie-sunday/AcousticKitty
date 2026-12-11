@@ -5,6 +5,7 @@
 
 using System;
 using System.Numerics;
+using AcousticKitty.Character;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Colors;
 using Dalamud.Interface.Utility.Raii;
@@ -35,14 +36,37 @@ internal static class RightAlignedButton
 		MathF.Max(0f, availWidth - contentWidth);
 }
 
+internal enum RowStatus
+{
+	None,
+	Matched,
+	Queued,
+	Pinned,
+	Deleted,
+	Conflict,
+}
+
 internal static class StatusBadge
 {
 	private readonly record struct BadgeStyle(string Label, Vector4 Background);
 
-	public static void DrawOverlay(
-		string id, bool isConflicted, bool isPinned, Vector2 rowStart, float rowWidth)
+	public static RowStatus Resolve(
+		bool isConflicted, bool isPinned, NearbyLookupState? lookupState, bool isMatched) =>
+		isConflicted ||
+			lookupState is NearbyLookupState.ConflictHold or NearbyLookupState.Transferred
+			? RowStatus.Conflict
+		: lookupState == NearbyLookupState.Deleted ? RowStatus.Deleted
+		: isPinned ? RowStatus.Pinned
+		: lookupState == NearbyLookupState.Pending ? RowStatus.Queued
+		: isMatched ? RowStatus.Matched
+		: RowStatus.None;
+
+	public static Vector4? Background(RowStatus status) =>
+		StatusBadge.StyleOf(status)?.Background;
+
+	public static void DrawOverlay(string id, RowStatus status, Vector2 rowStart, float rowWidth)
 	{
-		if (StatusBadge.Resolve(isConflicted, isPinned) is not { } style)
+		if (StatusBadge.StyleOf(status) is not { } style)
 		{
 			return;
 		}
@@ -61,10 +85,15 @@ internal static class StatusBadge
 		ImGui.SetCursorScreenPos(restore);
 	}
 
-	private static BadgeStyle? Resolve(bool isConflicted, bool isPinned) =>
-		isConflicted ? new BadgeStyle("Conflict", ImGuiColors.InfoBackground)
-		: isPinned ? new BadgeStyle("Echo contributor", ImGuiColors.ErrorBackground)
-		: null;
+	private static BadgeStyle? StyleOf(RowStatus status) => status switch
+	{
+		RowStatus.Conflict => new BadgeStyle("Conflict", ImGuiColors.WarningBackground),
+		RowStatus.Deleted => new BadgeStyle("Deleted", ImGuiColors.WarningBackground),
+		RowStatus.Pinned => new BadgeStyle("Echo contributor", ImGuiColors.ErrorBackground),
+		RowStatus.Queued => new BadgeStyle("Queued", ImGuiColors.InfoBackground),
+		RowStatus.Matched => new BadgeStyle("Matched", ImGuiColors.SuccessBackground),
+		_ => null,
+	};
 }
 
 internal static class RowOverlay

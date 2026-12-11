@@ -186,7 +186,8 @@ internal sealed class DatabaseTab(Plugin plugin)
 				entry.NameHistory,
 				entry.ProfileParsedAtUtc,
 				showsOverride,
-				IsConflicted: entry.IsConflicted));
+				IsConflicted: entry.IsConflicted,
+				LookupState: entry.LookupState));
 
 		var rowEndY = ImGui.GetCursorPosY();
 

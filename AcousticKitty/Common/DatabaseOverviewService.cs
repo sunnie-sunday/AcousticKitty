@@ -336,7 +336,7 @@ public sealed class DatabaseOverviewService
 			rowKey, name, this.WorldName(homeWorldId), isPinned, profile, profileParsedAtUtc,
 			known?.Data, known?.LastSeenUtc, avatarUrlHash,
 			GameDataResolver.ResolveDataCenterName(this.dataManager, homeWorldId), history,
-			isConflicted);
+			isConflicted, known?.LookupState);
 
 	private static bool SameName(string name, string world, NameHistoryEntry entry) =>
 		string.Equals(name, entry.Name, StringComparison.OrdinalIgnoreCase) &&
