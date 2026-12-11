@@ -33,7 +33,7 @@ internal static class NearbyMemberRow
 		{
 			NearbyLookupState.NotFound =>
 				"This character is hidden from search results.",
-			NearbyLookupState.AccessRestricted =>
+			NearbyLookupState.AccessRestricted when member.Profile == null =>
 				"This character's profile is private.",
 			NearbyLookupState.Deleted =>
 				"This character's profile was deleted.",

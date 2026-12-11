@@ -215,7 +215,8 @@ internal sealed class SearchTab(Plugin plugin)
 		var badge = ProfileView.FormatJobLine(member.KnownCharacter?.Data);
 
 		var statusMessage =
-			member.KnownCharacter?.LookupState == NearbyLookupState.AccessRestricted
+			member.Profile == null &&
+				member.KnownCharacter?.LookupState == NearbyLookupState.AccessRestricted
 				? "This character's profile is private."
 				: null;
 
