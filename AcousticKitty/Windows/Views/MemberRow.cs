@@ -28,6 +28,7 @@ internal sealed record CharacterRowData(
 	IReadOnlyList<NameHistoryEntry>? NameHistory = null,
 	DateTime? ProfileParsedAtUtc = null,
 	bool ShowsBadge = true,
+	bool ShowsBackground = true,
 	bool IsConflicted = false,
 	NearbyLookupState? LookupState = null);
 
@@ -42,7 +43,7 @@ internal static class MemberRow
 		var status = StatusBadge.Resolve(
 			row.IsConflicted, row.IsPinned, row.LookupState,
 			isMatched: row.CharacterData != null && row.Profile != null);
-		var background = StatusBadge.Background(status);
+		var background = row.ShowsBackground ? StatusBadge.Background(status) : null;
 
 		if (background != null)
 		{

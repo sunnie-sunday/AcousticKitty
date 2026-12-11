@@ -195,6 +195,7 @@ internal sealed class DatabaseTab(Plugin plugin)
 				entry.NameHistory,
 				entry.ProfileParsedAtUtc,
 				ShowsBadge: !isHidden,
+				ShowsBackground: !isHidden,
 				IsConflicted: entry.IsConflicted,
 				LookupState: entry.LookupState));
 
