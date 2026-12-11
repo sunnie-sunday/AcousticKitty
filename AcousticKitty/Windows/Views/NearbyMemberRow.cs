@@ -61,7 +61,7 @@ internal static class NearbyMemberRow
 				member.KnownCharacter.LastSeenUtc,
 				member.NameHistory,
 				member.ProfileParsedAtUtc,
-				showsOverride,
+				ShowsBadge: !showsOverride,
 				IsConflicted: member.IsConflicted,
 				LookupState: member.KnownCharacter.LookupState));
 

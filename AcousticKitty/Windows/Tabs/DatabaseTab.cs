@@ -138,12 +138,9 @@ internal sealed class DatabaseTab(Plugin plugin)
 			return;
 		}
 
-		var statusMessage = tab == DatabaseSubTab.Hidden
-			? "This character is hidden from search results."
-			: null;
 		PagedList.DrawScrollableList(
 			childId, current.Rows.Count, current.Rows, "No characters match this filter.",
-			entry => this.DrawEntry(entry, statusMessage, tab == DatabaseSubTab.Hidden));
+			entry => this.DrawEntry(entry, tab == DatabaseSubTab.Hidden));
 
 		PagedList.DrawPager(ref page, current.TotalPages, current.HasNext, childId);
 	}
@@ -154,12 +151,22 @@ internal sealed class DatabaseTab(Plugin plugin)
 		DatabaseSubTab.Matched =>
 			"No character has both Character Data and a matched Lodestone profile yet.",
 		DatabaseSubTab.Hidden =>
-			"No character with Character Data has come up empty on a Lodestone search yet.",
+			"No character with Character Data is hidden, held or failing its lookups yet.",
 		_ => "No Lodestone match is known for a character without Character Data yet.",
 	};
 
-	private void DrawEntry(
-		DatabaseEntryViewModel entry, string? statusMessage, bool allowOverride)
+	private static string HiddenStatusMessage(DatabaseEntryViewModel entry) =>
+		entry.LookupState switch
+		{
+			NearbyLookupState.ConflictHold when entry.DueAtUtc is { } dueAtUtc =>
+				"Another character holds this name. Retrying after " +
+				$"{DisplayFormat.Date(dueAtUtc)}.",
+			NearbyLookupState.ConflictHold => "Another character holds this name.",
+			NearbyLookupState.Error => "Lookup failed, add a Lodestone ID to try again.",
+			_ => "This character is hidden from search results.",
+		};
+
+	private void DrawEntry(DatabaseEntryViewModel entry, bool isHidden)
 	{
 		var primaryLine = ProfileView.FormatPrimaryLine(
 			entry.CharacterData, entry.Profile?.Value, entry.Name, entry.World, entry.DataCenter);
@@ -167,7 +174,9 @@ internal sealed class DatabaseTab(Plugin plugin)
 
 		var (rowStartX, rowStartY, availWidth) = RowOverlay.CaptureStart();
 
-		var showsOverride = allowOverride && entry.CharacterData != null && !entry.IsConflicted;
+		var statusMessage = isHidden ? DatabaseTab.HiddenStatusMessage(entry) : null;
+		var showsOverride = isHidden && entry.CharacterData != null &&
+			entry.LookupState is NearbyLookupState.NotFound or NearbyLookupState.Error;
 
 		MemberRow.Draw(
 			plugin,
@@ -185,7 +194,7 @@ internal sealed class DatabaseTab(Plugin plugin)
 				entry.CharacterDataAsOfUtc,
 				entry.NameHistory,
 				entry.ProfileParsedAtUtc,
-				showsOverride,
+				ShowsBadge: !isHidden,
 				IsConflicted: entry.IsConflicted,
 				LookupState: entry.LookupState));
 

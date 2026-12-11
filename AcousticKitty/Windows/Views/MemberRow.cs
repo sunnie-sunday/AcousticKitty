@@ -27,7 +27,7 @@ internal sealed record CharacterRowData(
 	DateTime? CharacterDataAsOfUtc,
 	IReadOnlyList<NameHistoryEntry>? NameHistory = null,
 	DateTime? ProfileParsedAtUtc = null,
-	bool ShowsOverride = false,
+	bool ShowsBadge = true,
 	bool IsConflicted = false,
 	NearbyLookupState? LookupState = null);
 
@@ -50,7 +50,7 @@ internal static class MemberRow
 			drawList.ChannelsSetCurrent(1);
 		}
 
-		if (!row.ShowsOverride)
+		if (row.ShowsBadge)
 		{
 			StatusBadge.DrawOverlay(row.Id, status, rowStart, rowWidth);
 		}

@@ -625,8 +625,9 @@ public sealed class GroupSearchService(
 			{
 				this.ResolveMatchedMember(unresolved.Data.ContentId, entry.CharacterId);
 				viewModel.KnownCharacter = characterDirectory.TryGetByContentId(unresolved.Data.ContentId);
-				if (unresolved.LookupState == NearbyLookupState.NotFound &&
-					viewModel.KnownCharacter?.LookupState != NearbyLookupState.NotFound)
+				var wasHidden = unresolved.LookupState is
+					NearbyLookupState.NotFound or NearbyLookupState.Error;
+				if (wasHidden && viewModel.KnownCharacter?.LookupState != unresolved.LookupState)
 				{
 					Interlocked.Increment(ref this.resolvedHiddenCount);
 				}

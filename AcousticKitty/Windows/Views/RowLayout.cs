@@ -42,6 +42,7 @@ internal enum RowStatus
 	Matched,
 	Queued,
 	Pinned,
+	Error,
 	Deleted,
 	Conflict,
 }
@@ -56,6 +57,7 @@ internal static class StatusBadge
 			lookupState is NearbyLookupState.ConflictHold or NearbyLookupState.Transferred
 			? RowStatus.Conflict
 		: lookupState == NearbyLookupState.Deleted ? RowStatus.Deleted
+		: lookupState == NearbyLookupState.Error ? RowStatus.Error
 		: isPinned ? RowStatus.Pinned
 		: lookupState == NearbyLookupState.Pending ? RowStatus.Queued
 		: isMatched ? RowStatus.Matched
@@ -89,6 +91,7 @@ internal static class StatusBadge
 	{
 		RowStatus.Conflict => new BadgeStyle("Conflict", ImGuiColors.WarningBackground),
 		RowStatus.Deleted => new BadgeStyle("Deleted", ImGuiColors.WarningBackground),
+		RowStatus.Error => new BadgeStyle("Error", ImGuiColors.WarningBackground),
 		RowStatus.Pinned => new BadgeStyle("Echo contributor", ImGuiColors.ErrorBackground),
 		RowStatus.Queued => new BadgeStyle("Queued", ImGuiColors.InfoBackground),
 		RowStatus.Matched => new BadgeStyle("Matched", ImGuiColors.SuccessBackground),

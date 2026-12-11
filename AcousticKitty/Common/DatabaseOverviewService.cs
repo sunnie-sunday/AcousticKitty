@@ -46,11 +46,15 @@ public sealed class DatabaseOverviewService
 		this.matchedTier = new DirectoryTier(
 			[
 				NearbyLookupState.Found, NearbyLookupState.AccessRestricted,
-				NearbyLookupState.Deleted,
+				NearbyLookupState.Deleted, NearbyLookupState.Transferred,
 			],
 			RequiresLodestoneId: true, pinnedContentIds, this.pinnedLodestoneIds);
 		this.hiddenTier = new DirectoryTier(
-			[NearbyLookupState.NotFound], RequiresLodestoneId: false, pinnedContentIds,
+			[
+				NearbyLookupState.NotFound, NearbyLookupState.Error,
+				NearbyLookupState.ConflictHold,
+			],
+			RequiresLodestoneId: false, pinnedContentIds,
 			this.pinnedLodestoneIds);
 		this.Pinned = new DatabasePageSource("Stalkers", this.LoadPinned, log);
 		this.Matched = new DatabasePageSource(
@@ -336,7 +340,7 @@ public sealed class DatabaseOverviewService
 			rowKey, name, this.WorldName(homeWorldId), isPinned, profile, profileParsedAtUtc,
 			known?.Data, known?.LastSeenUtc, avatarUrlHash,
 			GameDataResolver.ResolveDataCenterName(this.dataManager, homeWorldId), history,
-			isConflicted, known?.LookupState);
+			isConflicted, known?.LookupState, known?.DueAtUtc);
 
 	private static bool SameName(string name, string world, NameHistoryEntry entry) =>
 		string.Equals(name, entry.Name, StringComparison.OrdinalIgnoreCase) &&

@@ -190,4 +190,7 @@ internal static class DisplayFormat
 {
 	public static string Timestamp(DateTime utc) =>
 		utc.ToLocalTime().ToString("MMM d, yyyy, h:mm tt", CultureInfo.InvariantCulture);
+
+	public static string Date(DateTime utc) =>
+		utc.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 }
