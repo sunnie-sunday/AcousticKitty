@@ -32,7 +32,6 @@ public sealed class GroupMemberViewModel(MemberListEntry entry)
 
 	public bool IsPinned { get; internal set; }
 	public bool IsConflicted { get; internal set; }
-	public bool IsFetchingProfile { get; internal set; }
 
 	public LodestoneProfile? Profile { get; internal set; }
 	public DateTime? ProfileParsedAtUtc { get; internal set; }

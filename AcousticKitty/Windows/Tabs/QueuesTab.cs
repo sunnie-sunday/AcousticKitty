@@ -31,6 +31,7 @@ internal sealed class QueuesTab(Plugin plugin)
 
 	private IReadOnlyList<NearbyMemberViewModel>? profileRowsQueue;
 	private int profileRowsPinCount = -1;
+	private IReadOnlyList<MemberProfileRequest>? profileRowsMembers;
 	private IReadOnlyList<ProfileQueueRow> profileRows = Array.Empty<ProfileQueueRow>();
 
 	public void Draw()
@@ -41,7 +42,8 @@ internal sealed class QueuesTab(Plugin plugin)
 		}
 
 		var nearby = plugin.NearbyCharactersService;
-		var profileCount = nearby.Queue.Count + plugin.ProfileRefresh.PendingCount;
+		var profileCount = nearby.Queue.Count + plugin.ProfileRefresh.PendingCount +
+			plugin.MemberProfiles.Pending.Count;
 		var profileCountLabel =
 			nearby.QueueMightHaveMore ? $"{profileCount}+" : profileCount.ToString();
 		if (ImGui.BeginTabItem($"Profiles ({profileCountLabel})###QueuesProfilesTab"))
@@ -117,7 +119,10 @@ internal sealed class QueuesTab(Plugin plugin)
 	{
 		var queue = nearby.Queue;
 		var pinCount = plugin.ProfileRefresh.PendingCount;
-		if (ReferenceEquals(queue, this.profileRowsQueue) && pinCount == this.profileRowsPinCount)
+		var members = plugin.MemberProfiles.Pending;
+		if (ReferenceEquals(queue, this.profileRowsQueue) &&
+			pinCount == this.profileRowsPinCount &&
+			ReferenceEquals(members, this.profileRowsMembers))
 		{
 			return this.profileRows;
 		}
@@ -125,13 +130,15 @@ internal sealed class QueuesTab(Plugin plugin)
 		this.profileRows = plugin.ProfileRefresh.Pending
 			.Select(pending => new ProfileQueueRow(
 				pending.Pin.Name, pending.WorldName, "Lodestone ID", pending.Pin.LodestoneId))
+			.Concat(members.Select(request => new ProfileQueueRow(
+				request.Name, request.WorldName, "Lodestone ID", request.LodestoneId)))
 			.Concat(queue.Select(member => new ProfileQueueRow(
 				member.KnownCharacter.Data.Name, member.WorldName, "Content ID",
 				member.KnownCharacter.Data.ContentId)))
-			.Take(NearbyCharactersService.MaxQueueSnapshotSize)
 			.ToArray();
 		this.profileRowsQueue = queue;
 		this.profileRowsPinCount = pinCount;
+		this.profileRowsMembers = members;
 		return this.profileRows;
 	}
 

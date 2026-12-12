@@ -223,8 +223,10 @@ internal sealed class SearchTab(Plugin plugin)
 				ImGui.TextWrapped($"Fetching roster... ({search.Members.Count} members so far)");
 				break;
 			case GroupSearchState.FetchingProfiles when search.ProfileProgress is { } progress:
-				ImGui.TextWrapped(
-					$"Fetching member profiles... ({progress.Done} of {progress.Total} done)");
+				ImGui.TextWrapped(plugin.NearbyCharactersService.IsDraining
+					? $"Fetching member profiles... ({progress.Done} of {progress.Total} done)"
+					: $"Member profiles queued, the Lodestone queue is stopped. " +
+						$"({progress.Done} of {progress.Total} done)");
 				break;
 			case GroupSearchState.Cancelled:
 				ImGui.TextWrapped("Search cancelled.");
@@ -328,7 +330,7 @@ internal sealed class SearchTab(Plugin plugin)
 					member.Profile, member.Entry.Name, member.Entry.AvatarUrlHash, fallbackWorld),
 				primaryLine,
 				badge,
-				IsBusy: member.IsFetchingProfile,
+				IsBusy: member.Entry.CharacterId == plugin.MemberProfiles.ActiveLodestoneIdOrZero,
 				statusMessage,
 				member.Profile is { } profile ? new Lazy<LodestoneProfile>(() => profile) : null,
 				member.KnownCharacter?.Data,

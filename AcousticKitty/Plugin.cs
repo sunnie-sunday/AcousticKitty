@@ -52,6 +52,7 @@ public sealed class Plugin : IDalamudPlugin
 	internal NearbyCharactersService NearbyCharactersService { get; }
 	internal DatabaseOverviewService DatabaseOverviewService { get; }
 	internal ProfileRefresh ProfileRefresh { get; }
+	internal MemberProfileQueue MemberProfiles { get; }
 
 	private readonly LodestoneCache lodestoneCache;
 	private readonly EchoList echoList;
@@ -108,6 +109,8 @@ public sealed class Plugin : IDalamudPlugin
 			PluginInterface.Manifest.AssemblyVersion.ToString(),
 			DataManager,
 			Log);
+		this.MemberProfiles = new MemberProfileQueue(
+			this.LodestoneClient, this.lodestoneCache, DataManager, Log);
 		this.AvatarTextureCache = new AvatarTextureCache(
 			this.LodestoneClient, TextureProvider, this.AvatarRequests);
 		this.GroupSearchService = new GroupSearchService(
@@ -119,7 +122,9 @@ public sealed class Plugin : IDalamudPlugin
 			PlayerState,
 			this.AvatarTextureCache,
 			this.lodestoneCache.FreeCompanies,
+			this.MemberProfiles,
 			Log);
+		this.MemberProfiles.Finished += this.GroupSearchService.OnMemberProfileFinished;
 		this.NearbyCharactersService = new NearbyCharactersService(
 			PlayerState,
 			ObjectTable,
@@ -136,6 +141,7 @@ public sealed class Plugin : IDalamudPlugin
 			this.GroupSearchService,
 			this.lodestoneCache.FreeCompanies,
 			this.ProfileRefresh,
+			this.MemberProfiles,
 			Log);
 		this.DatabaseOverviewService = new DatabaseOverviewService(
 			this.lodestoneCache, this.echoList, this.characterDirectory, DataManager, PlayerState, Log);
@@ -168,6 +174,7 @@ public sealed class Plugin : IDalamudPlugin
 
 		this.NearbyCharactersService.Dispose();
 		this.avatarWorldHistoryService.Dispose();
+		this.MemberProfiles.Finished -= this.GroupSearchService.OnMemberProfileFinished;
 		this.GroupSearchService.Dispose();
 		this.AvatarTextureCache.Dispose();
 		this.LodestoneClient.Dispose();

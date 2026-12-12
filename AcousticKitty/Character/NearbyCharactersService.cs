@@ -43,6 +43,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 	private readonly GroupSearchService groupSearch;
 	private readonly FreeCompanyStore freeCompanies;
 	private readonly ProfileRefresh profileRefresh;
+	private readonly MemberProfileQueue memberProfiles;
 	private readonly IPluginLog log;
 	private readonly CancellationTokenSource disposalCts = new();
 
@@ -78,6 +79,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 		GroupSearchService groupSearch,
 		FreeCompanyStore freeCompanies,
 		ProfileRefresh profileRefresh,
+		MemberProfileQueue memberProfiles,
 		IPluginLog log)
 	{
 		this.playerState = playerState;
@@ -95,6 +97,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 		this.groupSearch = groupSearch;
 		this.freeCompanies = freeCompanies;
 		this.profileRefresh = profileRefresh;
+		this.memberProfiles = memberProfiles;
 		this.log = log;
 
 		this.clientState.Logout += this.OnLogout;
@@ -449,6 +452,13 @@ public sealed partial class NearbyCharactersService : IDisposable
 
 				if (await this.profileRefresh
 					.TryRefreshNextAsync(this.drainStopCts.Token)
+					.ConfigureAwait(false))
+				{
+					continue;
+				}
+
+				if (await this.memberProfiles
+					.TryFetchNextAsync(this.drainStopCts.Token)
 					.ConfigureAwait(false))
 				{
 					continue;
