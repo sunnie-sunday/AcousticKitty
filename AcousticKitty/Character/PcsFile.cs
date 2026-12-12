@@ -270,7 +270,7 @@ public sealed partial class NearbyCharactersService
 		this.lastQueueRebuildUtc = DateTime.MinValue;
 		this.RebuildQueueSnapshot();
 
-		if (this.configuration.NearbySearchMode == NearbySearchMode.Auto)
+		if (this.configuration.NearbySearchMode == QueueMode.Auto)
 		{
 			this.RunSearchOnce();
 		}

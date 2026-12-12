@@ -4,17 +4,23 @@
 // SPDX-FileContributor: Contributions by /xivg/
 
 using System;
-using AcousticKitty.Character;
 using Dalamud.Configuration;
 
 namespace AcousticKitty;
+
+public enum QueueMode
+{
+	Auto,
+	Manual,
+}
 
 [Serializable]
 public sealed class Configuration : IPluginConfiguration
 {
 	public int Version { get; set; } = 1;
 
-	public NearbySearchMode NearbySearchMode { get; set; } = NearbySearchMode.Manual;
+	public QueueMode NearbySearchMode { get; set; } = QueueMode.Auto;
+	public QueueMode RosterQueueMode { get; set; } = QueueMode.Auto;
 	public string? PinnedProfilesRefreshedFor { get; set; }
 
 	public void Save()

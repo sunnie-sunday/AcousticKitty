@@ -6,7 +6,6 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -27,17 +26,9 @@ public sealed class GroupSearchService(
 	AvatarTextureCache avatarCache,
 	FreeCompanyStore freeCompanies,
 	MemberProfileQueue memberProfiles,
+	RosterQueue rosterQueue,
 	IPluginLog log) : IDisposable
 {
-	private const int MaxRosterPages = 11;
-
-	private readonly CancellationTokenSource disposalCts = new();
-	private readonly object forceSearchGate = new();
-	private readonly HashSet<(SocialGroupKind Kind, string GroupId)> forceSearchedGroups = new();
-	private readonly SemaphoreSlim forceResolveGate = new(1, 1);
-	private readonly object activeRosterFetchesGate = new();
-	private readonly List<RosterFetch> activeRosterFetches = new();
-
 	private volatile GroupSearchState state = GroupSearchState.Idle;
 	private string? errorMessage;
 	private volatile GroupSearchPage? matchPage;
@@ -65,17 +56,6 @@ public sealed class GroupSearchService(
 	public int ResolvedHiddenCount => Volatile.Read(ref this.resolvedHiddenCount);
 
 	public string? ErrorMessage => this.errorMessage;
-
-	public IReadOnlyList<RosterFetch> ActiveRosterFetches
-	{
-		get
-		{
-			lock (this.activeRosterFetchesGate)
-			{
-				return this.activeRosterFetches.ToArray();
-			}
-		}
-	}
 
 	public void StartSearch(
 		SocialGroupKind kind,
@@ -172,100 +152,6 @@ public sealed class GroupSearchService(
 		}
 	}
 
-	internal Task ForceResolveFreeCompanyRosterAsync(ulong freeCompanyId, string freeCompanyName) =>
-		this.ForceResolveRosterAsync(
-			SocialGroupKind.FreeCompany, freeCompanyId.ToString(CultureInfo.InvariantCulture),
-			freeCompanyName);
-
-	internal async Task ForceResolveRosterAsync(
-		SocialGroupKind kind, string groupId, string groupName)
-	{
-		if (this.disposalCts.IsCancellationRequested)
-		{
-			return;
-		}
-
-		var cancellationToken = this.disposalCts.Token;
-		lock (this.forceSearchGate)
-		{
-			if (!this.forceSearchedGroups.Add((kind, groupId)))
-			{
-				return;
-			}
-		}
-
-		var knownFreeCompanyId = GroupSearchService.ParseFreeCompanyId(kind, groupId);
-		if (knownFreeCompanyId is { } skippedId &&
-			!freeCompanies.IsRosterFetchDue(skippedId, DateTime.UtcNow))
-		{
-			log.Information(
-				$"{kind.DisplayName()} {groupName} ({groupId}) skipped: its roster was fetched " +
-				"in the last 7 days, or it was disbanded.");
-			return;
-		}
-
-		var fetch = this.TrackRosterFetch(kind, groupId, groupName);
-		try
-		{
-			await this.forceResolveGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-			try
-			{
-				var startedUtc = DateTime.UtcNow;
-				var roster = await client
-					.GetGroupRosterAsync(
-						kind, groupId, MaxRosterPages, dataManager,
-						(pageEntries, header) => this.ResolveEntries(
-							pageEntries, kind, knownFreeCompanyId, header?.Name ?? groupName,
-							fromSearchTab: false, cancellationToken),
-						highPriority: false,
-						cancellationToken)
-					.ConfigureAwait(false);
-				this.RecordRosterFetched(kind, groupId, knownFreeCompanyId, roster, startedUtc);
-			}
-			finally
-			{
-				this.forceResolveGate.Release();
-			}
-		}
-		catch (OperationCanceledException)
-		{
-		}
-		catch (LodestoneNotFoundException)
-		{
-			this.MarkDisbanded(kind, groupId, groupName, knownFreeCompanyId);
-		}
-		catch (LodestoneUnavailableException ex)
-		{
-			lock (this.forceSearchGate)
-			{
-				this.forceSearchedGroups.Remove((kind, groupId));
-			}
-
-			log.Warning(
-				$"{kind.DisplayName()} {groupName} ({groupId}) roster interrupted: {ex.Message}");
-		}
-		catch (Exception ex)
-		{
-			log.Error(ex, $"Failed to force-resolve {kind.DisplayName()} roster {groupId}.");
-		}
-		finally
-		{
-			this.UntrackRosterFetch(fetch);
-		}
-	}
-
-	internal void ForceResolveForHiddenWithTag(
-		KnownCharacter source, ulong? freeCompanyId, string? freeCompanyName)
-	{
-		if (source.Data.FreeCompanyTag is { Length: > 0 } tag && freeCompanyId is { } id &&
-			freeCompanyName != null &&
-			characterDirectory.HasHiddenWithFreeCompanyTag(
-				tag, source.Data.HomeWorldId, source.Data.ContentId))
-		{
-			_ = this.ForceResolveFreeCompanyRosterAsync(id, freeCompanyName);
-		}
-	}
-
 	internal void ApplyFetchedProfile(
 		ulong lodestoneId, LodestoneProfile profile, DateTime fetchedAtUtc)
 	{
@@ -297,7 +183,7 @@ public sealed class GroupSearchService(
 					{ } sighting &&
 				freeCompanies.RecordTags([sighting])[0])
 			{
-				this.ForceResolveForHiddenWithTag(
+				rosterQueue.ForceResolveForHiddenWithTag(
 					known, profile.FreeCompanyId, profile.FreeCompanyName);
 			}
 		}
@@ -320,10 +206,15 @@ public sealed class GroupSearchService(
 		}
 	}
 
+	internal void OnRosterPageFetched(
+		SocialGroupKind kind, ulong? freeCompanyId, string groupName,
+		IReadOnlyList<MemberListEntry> entries, CancellationToken cancellationToken) =>
+		this.ResolveEntries(
+			entries, kind, freeCompanyId, groupName, fromSearchTab: false, cancellationToken);
+
 	public void Dispose()
 	{
 		this.searchCts?.Cancel();
-		this.disposalCts.Cancel();
 	}
 
 	#endregion
@@ -451,8 +342,8 @@ public sealed class GroupSearchService(
 		this.PublishIfCurrent(
 			cancellationToken, () => this.state = GroupSearchState.FetchingRoster);
 
-		var knownFreeCompanyId = GroupSearchService.ParseFreeCompanyId(kind, groupId);
-		var fetch = this.TrackRosterFetch(kind, groupId, knownGroupName ?? groupId);
+		var knownFreeCompanyId = RosterQueue.ParseFreeCompanyId(kind, groupId);
+		var fetch = rosterQueue.TrackRosterFetch(kind, groupId, knownGroupName ?? groupId);
 		var named = knownGroupName != null;
 
 		try
@@ -460,12 +351,12 @@ public sealed class GroupSearchService(
 			var startedUtc = DateTime.UtcNow;
 			var roster = await client
 				.GetGroupRosterAsync(
-					kind, groupId, MaxRosterPages, dataManager,
+					kind, groupId, RosterQueue.MaxRosterPages, dataManager,
 					(pageEntries, header) =>
 					{
 						if (!named && header != null)
 						{
-							fetch = this.RenameRosterFetch(fetch, header.Name);
+							fetch = rosterQueue.RenameRosterFetch(fetch, header.Name);
 							named = true;
 						}
 
@@ -482,7 +373,8 @@ public sealed class GroupSearchService(
 					highPriority: true,
 					cancellationToken)
 				.ConfigureAwait(false);
-			this.RecordRosterFetched(kind, groupId, knownFreeCompanyId, roster, startedUtc);
+			rosterQueue.RecordRosterFetched(
+				kind, groupId, knownFreeCompanyId, roster, startedUtc);
 			if (kind == SocialGroupKind.PvpTeam)
 			{
 				this.QueueMemberProfiles(runMembers, cancellationToken);
@@ -490,12 +382,13 @@ public sealed class GroupSearchService(
 		}
 		catch (LodestoneNotFoundException)
 		{
-			this.MarkDisbanded(kind, groupId, knownGroupName ?? groupId, knownFreeCompanyId);
+			rosterQueue.MarkDisbanded(
+				kind, groupId, knownGroupName ?? groupId, knownFreeCompanyId);
 			throw;
 		}
 		finally
 		{
-			this.UntrackRosterFetch(fetch);
+			rosterQueue.UntrackRosterFetch(fetch);
 		}
 
 		var finished = false;
@@ -510,26 +403,7 @@ public sealed class GroupSearchService(
 		});
 		if (finished && kind is SocialGroupKind.Linkshell or SocialGroupKind.CrossWorldLinkshell)
 		{
-			this.QueueMemberFreeCompanies(runMembers);
-		}
-	}
-
-	private void QueueMemberFreeCompanies(IReadOnlyList<GroupMemberViewModel> runMembers)
-	{
-		var memberFreeCompanies = runMembers
-			.Select(member => member.Entry)
-			.Where(entry => entry.FreeCompanyId is { } id &&
-				FreeCompanyIds.HomeWorldId(id) == entry.HomeWorldId)
-			.GroupBy(entry => entry.FreeCompanyId!.Value)
-			.OrderByDescending(group => group.Count())
-			.Select(group => (Id: group.Key, Name: group
-				.Select(entry => entry.FreeCompanyName)
-				.FirstOrDefault(name => !string.IsNullOrEmpty(name))))
-			.ToArray();
-		foreach (var (id, name) in memberFreeCompanies)
-		{
-			_ = this.ForceResolveFreeCompanyRosterAsync(
-				id, name ?? id.ToString(CultureInfo.InvariantCulture));
+			rosterQueue.QueueMemberFreeCompanies(runMembers.Select(member => member.Entry));
 		}
 	}
 
@@ -577,73 +451,6 @@ public sealed class GroupSearchService(
 		playerState.IsLoaded
 			? CharacterKey.Build(playerState.CharacterName, playerState.HomeWorld.RowId)
 			: null;
-
-	private void RecordRosterFetched(
-		SocialGroupKind kind, string groupId, ulong? freeCompanyId, GroupRoster roster,
-		DateTime startedUtc)
-	{
-		if (!roster.IsComplete)
-		{
-			var name = roster.Header?.Name ?? groupId;
-			log.Information(
-				$"{kind.DisplayName()} {name} ({groupId}) roster cut at {MaxRosterPages} of its " +
-				$"{roster.PageCount} pages.");
-			return;
-		}
-
-		if (freeCompanyId is { } id)
-		{
-			freeCompanies.RecordRosterFetched(id, roster.Header?.Name, startedUtc);
-		}
-	}
-
-	private void MarkDisbanded(
-		SocialGroupKind kind, string groupId, string groupName, ulong? freeCompanyId)
-	{
-		var marked = freeCompanyId is { } id && freeCompanies.MarkDisbanded(id, DateTime.UtcNow);
-		log.Information(
-			$"{kind.DisplayName()} {groupName} ({groupId}) wasn't found on the Lodestone" +
-			(marked ? "; marked disbanded." : "."));
-	}
-
-	private static ulong? ParseFreeCompanyId(SocialGroupKind kind, string groupId) =>
-		kind == SocialGroupKind.FreeCompany && ulong.TryParse(groupId, out var freeCompanyId)
-			? freeCompanyId
-			: null;
-
-	private RosterFetch TrackRosterFetch(SocialGroupKind kind, string groupId, string name)
-	{
-		var fetch = new RosterFetch(kind, groupId, name);
-		lock (this.activeRosterFetchesGate)
-		{
-			this.activeRosterFetches.Add(fetch);
-		}
-
-		return fetch;
-	}
-
-	private RosterFetch RenameRosterFetch(RosterFetch fetch, string name)
-	{
-		var renamed = fetch with { Name = name };
-		lock (this.activeRosterFetchesGate)
-		{
-			var index = this.activeRosterFetches.IndexOf(fetch);
-			if (index >= 0)
-			{
-				this.activeRosterFetches[index] = renamed;
-			}
-		}
-
-		return renamed;
-	}
-
-	private void UntrackRosterFetch(RosterFetch fetch)
-	{
-		lock (this.activeRosterFetchesGate)
-		{
-			this.activeRosterFetches.Remove(fetch);
-		}
-	}
 
 	private List<GroupMemberViewModel> ResolveEntries(
 		IReadOnlyList<MemberListEntry> entries,

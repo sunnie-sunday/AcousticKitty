@@ -53,6 +53,7 @@ public sealed class Plugin : IDalamudPlugin
 	internal DatabaseOverviewService DatabaseOverviewService { get; }
 	internal ProfileRefresh ProfileRefresh { get; }
 	internal MemberProfileQueue MemberProfiles { get; }
+	internal RosterQueue RosterQueue { get; }
 
 	private readonly LodestoneCache lodestoneCache;
 	private readonly EchoList echoList;
@@ -111,6 +112,9 @@ public sealed class Plugin : IDalamudPlugin
 			Log);
 		this.MemberProfiles = new MemberProfileQueue(
 			this.LodestoneClient, this.lodestoneCache, DataManager, Log);
+		this.RosterQueue = new RosterQueue(
+			this.LodestoneClient, this.lodestoneCache.FreeCompanies, this.characterDirectory,
+			DataManager, start: this.Configuration.RosterQueueMode == QueueMode.Auto, Log);
 		this.AvatarTextureCache = new AvatarTextureCache(
 			this.LodestoneClient, TextureProvider, this.AvatarRequests);
 		this.GroupSearchService = new GroupSearchService(
@@ -123,8 +127,10 @@ public sealed class Plugin : IDalamudPlugin
 			this.AvatarTextureCache,
 			this.lodestoneCache.FreeCompanies,
 			this.MemberProfiles,
+			this.RosterQueue,
 			Log);
 		this.MemberProfiles.Finished += this.GroupSearchService.OnMemberProfileFinished;
+		this.RosterQueue.PageFetched += this.GroupSearchService.OnRosterPageFetched;
 		this.NearbyCharactersService = new NearbyCharactersService(
 			PlayerState,
 			ObjectTable,
@@ -142,6 +148,7 @@ public sealed class Plugin : IDalamudPlugin
 			this.lodestoneCache.FreeCompanies,
 			this.ProfileRefresh,
 			this.MemberProfiles,
+			this.RosterQueue,
 			Log);
 		this.DatabaseOverviewService = new DatabaseOverviewService(
 			this.lodestoneCache, this.echoList, this.characterDirectory, DataManager, PlayerState, Log);
@@ -175,6 +182,8 @@ public sealed class Plugin : IDalamudPlugin
 		this.NearbyCharactersService.Dispose();
 		this.avatarWorldHistoryService.Dispose();
 		this.MemberProfiles.Finished -= this.GroupSearchService.OnMemberProfileFinished;
+		this.RosterQueue.PageFetched -= this.GroupSearchService.OnRosterPageFetched;
+		this.RosterQueue.Dispose();
 		this.GroupSearchService.Dispose();
 		this.AvatarTextureCache.Dispose();
 		this.LodestoneClient.Dispose();

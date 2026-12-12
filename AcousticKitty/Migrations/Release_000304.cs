@@ -11,7 +11,7 @@ namespace AcousticKitty.Migrations;
 internal static class Release_000304
 {
 	public static string Configuration(ConfigurationTarget target) =>
-		Release_000304.QueueAvatarWorldProbes(target);
+		$"{Release_000304.QueueAvatarWorldProbes(target)}; {Release_000304.UseAutoQueues(target)}";
 
 	private static string QueueAvatarWorldProbes(ConfigurationTarget target)
 	{
@@ -20,5 +20,16 @@ internal static class Release_000304
 		var queued = target.LodestoneCache.AvatarWorlds
 			.QueueKnownTransfers(pastWorlds, DateTime.UtcNow);
 		return $"{queued} character(s) with a known transfer queued for the avatar world probe";
+	}
+
+	private static string UseAutoQueues(ConfigurationTarget target)
+	{
+		var configuration = target.Configuration;
+		var wasManual = configuration.NearbySearchMode == QueueMode.Manual;
+		configuration.NearbySearchMode = QueueMode.Auto;
+		configuration.RosterQueueMode = QueueMode.Auto;
+		return wasManual
+			? "the profile queue switched from Manual to Auto"
+			: "the profile queue already in Auto";
 	}
 }

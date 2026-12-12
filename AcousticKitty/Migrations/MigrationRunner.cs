@@ -23,8 +23,9 @@ internal sealed record Migration<TTarget>(
 }
 
 internal sealed record ConfigurationTarget(
-	string PluginConfigDirectory, CharacterDirectory CharacterDirectory,
-	LodestoneCache LodestoneCache, IDataManager DataManager, IPluginLog Log);
+	Configuration Configuration, string PluginConfigDirectory,
+	CharacterDirectory CharacterDirectory, LodestoneCache LodestoneCache,
+	IDataManager DataManager, IPluginLog Log);
 
 internal static class MigrationRunner
 {
@@ -42,7 +43,9 @@ internal static class MigrationRunner
 	private static readonly Migration<ConfigurationTarget>[] ConfigurationMigrations =
 	[
 		new("0.3.3", "legacy Echo store and free company tags", Release_000303.Configuration),
-		new("0.3.4", "avatar world probes for known transfers", Release_000304.Configuration),
+		new(
+			"0.3.4", "avatar world probes for known transfers, queues in Auto",
+			Release_000304.Configuration),
 	];
 
 	public static SQLiteConnection OpenStore(
@@ -87,7 +90,8 @@ internal static class MigrationRunner
 		IDataManager dataManager, IPluginLog log)
 	{
 		var target = new ConfigurationTarget(
-			pluginConfigDirectory, characterDirectory, lodestoneCache, dataManager, log);
+			configuration, pluginConfigDirectory, characterDirectory, lodestoneCache, dataManager,
+			log);
 		MigrationRunner.Run(
 			"Configuration", configuration.Version, MigrationRunner.ConfigurationMigrations, log,
 			migration =>

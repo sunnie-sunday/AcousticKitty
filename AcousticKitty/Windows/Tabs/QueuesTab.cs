@@ -52,14 +52,10 @@ internal sealed class QueuesTab(Plugin plugin)
 			ImGui.EndTabItem();
 		}
 
-		var rosterFetches = plugin.GroupSearchService.ActiveRosterFetches;
+		var rosterFetches = plugin.RosterQueue.ActiveRosterFetches;
 		if (ImGui.BeginTabItem($"Rosters ({rosterFetches.Count})###QueuesRostersTab"))
 		{
-			QueuesTab.DrawPause(plugin.LodestoneClient.PagePause, "Lodestone requests");
-			QueuesTab.DrawQueue(
-				rosterFetches, "No roster is being fetched.", this.rosterFilterCache,
-				ref this.rosterNameFilter, ref this.rosterPage, fetch => fetch.Name,
-				"RosterQueue", QueuesTab.DrawRosterRow);
+			this.DrawRosterQueue(rosterFetches);
 			ImGui.EndTabItem();
 		}
 
@@ -80,7 +76,7 @@ internal sealed class QueuesTab(Plugin plugin)
 
 	private void DrawProfileQueue(NearbyCharactersService nearby)
 	{
-		var isManual = plugin.Configuration.NearbySearchMode == NearbySearchMode.Manual;
+		var isManual = plugin.Configuration.NearbySearchMode == QueueMode.Manual;
 		var isDraining = nearby.IsDraining;
 
 		if (isDraining)
@@ -113,6 +109,43 @@ internal sealed class QueuesTab(Plugin plugin)
 			this.GetProfileRows(nearby), "The Lodestone profile queue is empty.",
 			this.profileFilterCache, ref this.profileNameFilter, ref this.profilePage,
 			row => row.Name, "ProfileQueue", QueuesTab.DrawProfileRow);
+	}
+
+	private void DrawRosterQueue(IReadOnlyList<RosterFetch> rosterFetches)
+	{
+		var rosterQueue = plugin.RosterQueue;
+		var isRunning = rosterQueue.IsRunning;
+
+		if (isRunning)
+		{
+			ImGui.TextColored(ImGuiColors.SuccessForeground, "Roster search active...");
+		}
+		else
+		{
+			ImGui.TextColored(ImGuiColors.ErrorForeground, "Roster search stopped.");
+		}
+
+		ImGui.SameLine();
+
+		if (plugin.Configuration.RosterQueueMode == QueueMode.Manual)
+		{
+			RightAlignedButton.Draw(
+				isRunning ? "Stop roster queue" : "Start roster queue",
+				true,
+				isRunning ? rosterQueue.Stop : rosterQueue.Start,
+				"QueueRunRosters");
+		}
+		else
+		{
+			RightAlignedButton.Draw(
+				"Auto roster queue", false, rosterQueue.Start, "QueueRunRosters");
+		}
+
+		QueuesTab.DrawPause(plugin.LodestoneClient.PagePause, "Lodestone requests");
+		QueuesTab.DrawQueue(
+			rosterFetches, "No roster is being fetched.", this.rosterFilterCache,
+			ref this.rosterNameFilter, ref this.rosterPage, fetch => fetch.Name,
+			"RosterQueue", QueuesTab.DrawRosterRow);
 	}
 
 	private IReadOnlyList<ProfileQueueRow> GetProfileRows(NearbyCharactersService nearby)
