@@ -76,34 +76,46 @@ internal sealed class SearchTab(Plugin plugin)
 		var areaOptions = byRegion ? this.regionOptions : this.dataCenterOptions;
 		ref var areaIndex = ref byRegion ? ref this.regionIndex : ref this.dataCenterIndex;
 
+		bool enterPressed;
 		if (this.searchModeIndex == (int)GroupSearchMode.Name)
 		{
-			ImGui.InputText("Name", ref this.nameInput, 128);
+			enterPressed = ImGui.InputText(
+				"Name", ref this.nameInput, 128, ImGuiInputTextFlags.EnterReturnsTrue);
 			ImGui.Combo(
 				byRegion ? "Region (optional)" : "Data Center (optional)", ref areaIndex,
 				areaOptions, areaOptions.Length);
 		}
 		else
 		{
-			ImGui.InputText("ID", ref this.idInput, 64);
+			enterPressed = ImGui.InputText(
+				"ID", ref this.idInput, 64, ImGuiInputTextFlags.EnterReturnsTrue);
 		}
 
-		ImGui.BeginDisabled(search.State == GroupSearchState.SearchingGroups);
-		if (ImGui.Button("Search"))
-		{
-			var kind = GroupKinds[this.groupKindIndex];
-			var mode = (GroupSearchMode)this.searchModeIndex;
-			var nameOrId = mode == GroupSearchMode.Name ? this.nameInput.Trim() : this.idInput.Trim();
-			var dataCenterOrRegion = areaIndex == 0 ? null : areaOptions[areaIndex];
-			if (!string.IsNullOrEmpty(nameOrId))
-			{
-				this.ResetMembersView();
-				search.StartSearch(kind, mode, nameOrId, dataCenterOrRegion);
-			}
-		}
-
+		var searching = search.State == GroupSearchState.SearchingGroups;
+		ImGui.BeginDisabled(searching);
+		var clicked = ImGui.Button("Search");
 		ImGui.EndDisabled();
+		if ((clicked || enterPressed) && !searching)
+		{
+			var dataCenterOrRegion = areaIndex == 0 ? null : areaOptions[areaIndex];
+			this.SubmitSearch(search, dataCenterOrRegion);
+		}
+
 		SearchTab.DrawCancelButton(search, busy);
+	}
+
+	private void SubmitSearch(GroupSearchService search, string? dataCenterOrRegion)
+	{
+		var kind = GroupKinds[this.groupKindIndex];
+		var mode = (GroupSearchMode)this.searchModeIndex;
+		var nameOrId = mode == GroupSearchMode.Name ? this.nameInput.Trim() : this.idInput.Trim();
+		if (string.IsNullOrEmpty(nameOrId))
+		{
+			return;
+		}
+
+		this.ResetMembersView();
+		search.StartSearch(kind, mode, nameOrId, dataCenterOrRegion);
 	}
 
 	private void DrawRosterHeader(GroupSearchService search, GroupSearchResult group, bool busy)
