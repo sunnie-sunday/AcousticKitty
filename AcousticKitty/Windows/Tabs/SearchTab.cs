@@ -206,6 +206,9 @@ internal sealed class SearchTab(Plugin plugin)
 				ImGui.TextWrapped(
 					$"Fetching member profiles... ({progress.Done} of {progress.Total} done)");
 				break;
+			case GroupSearchState.Cancelled:
+				ImGui.TextWrapped("Search cancelled.");
+				return;
 		}
 
 		if (search.Members.Count == 0)

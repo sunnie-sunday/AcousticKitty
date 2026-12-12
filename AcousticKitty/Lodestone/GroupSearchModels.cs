@@ -23,6 +23,7 @@ public enum GroupSearchState
 	NoMembers,
 	NotFound,
 	Error,
+	Cancelled,
 }
 
 public sealed class GroupMemberViewModel(MemberListEntry entry)

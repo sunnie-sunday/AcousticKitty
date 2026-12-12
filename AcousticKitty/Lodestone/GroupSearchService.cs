@@ -132,7 +132,22 @@ public sealed class GroupSearchService(
 		lock (this.runGate)
 		{
 			this.searchCts?.Cancel();
-			this.state = GroupSearchState.Idle;
+			this.state = this.state switch
+			{
+				GroupSearchState.FetchingRoster or GroupSearchState.FetchingProfiles =>
+					GroupSearchState.Cancelled,
+				GroupSearchState.SearchingGroups when this.selectedGroup != null =>
+					GroupSearchState.Cancelled,
+				GroupSearchState.SearchingGroups when this.matchPage != null =>
+					GroupSearchState.AwaitingSelection,
+				GroupSearchState.SearchingGroups => GroupSearchState.Idle,
+				var unchanged => unchanged,
+			};
+			if (this.state == GroupSearchState.Cancelled)
+			{
+				this.members = Array.Empty<GroupMemberViewModel>();
+				this.profileProgress = null;
+			}
 		}
 	}
 
