@@ -4,6 +4,7 @@
 // SPDX-FileContributor: Contributions by /xivg/
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -142,24 +143,43 @@ public sealed class AvatarWorldStore
 				var queued = 0;
 				this.connection.RunInTransaction(() =>
 				{
-					queued += this.connection.Execute(
+					queued = this.connection.Execute(
 						"INSERT OR IGNORE INTO AvatarWorldProbes (LodestoneId, QueuedAt) " +
 						"SELECT DISTINCT n.LodestoneId, ? FROM LodestoneNames n " +
 						"JOIN ResolvedCharacters r ON r.LodestoneId = n.LodestoneId " +
 						"WHERE n.HomeWorldId <> r.HomeWorldId AND r.AvatarUrlHash IS NOT NULL",
 						queuedAt);
-					foreach (var (lodestoneId, homeWorldId) in pastWorlds)
-					{
-						queued += this.connection.Execute(
-							"INSERT OR IGNORE INTO AvatarWorldProbes (LodestoneId, QueuedAt) " +
-							"SELECT LodestoneId, ? FROM ResolvedCharacters WHERE LodestoneId = ? " +
-							"AND HomeWorldId <> ? AND AvatarUrlHash IS NOT NULL",
-							queuedAt, (long)lodestoneId, (long)homeWorldId);
-					}
+					queued += this.QueuePastWorldRows(pastWorlds, queuedAt);
 				});
 				return queued;
 			},
 			0);
+
+	public int QueuePastWorlds(
+		IReadOnlyCollection<(ulong LodestoneId, uint HomeWorldId)> pastWorlds,
+		DateTime queuedAtUtc)
+	{
+		if (pastWorlds.Count == 0)
+		{
+			return 0;
+		}
+
+		var queued = this.Write(
+			() =>
+			{
+				var count = 0;
+				this.connection.RunInTransaction(() => count = this.QueuePastWorldRows(
+					pastWorlds, UtcTimestamp.ToStored(queuedAtUtc)));
+				return count;
+			},
+			0);
+		if (queued > 0)
+		{
+			this.NotifyProbeQueued();
+		}
+
+		return queued;
+	}
 
 	internal bool QueueProbe(ulong lodestoneId, DateTime queuedAtUtc) =>
 		this.connection.Execute(
@@ -175,6 +195,24 @@ public sealed class AvatarWorldStore
 	}
 
 	internal void NotifyProbeQueued() => this.ProbeQueued?.Invoke();
+
+	internal static (ulong LodestoneId, uint HomeWorldId)[] ResolvePastWorlds(
+		IEnumerable<(ulong LodestoneId, string HomeWorldName)> named, IDataManager dataManager) =>
+		named
+			.Select(entry => (entry.LodestoneId,
+				HomeWorldId: GameDataResolver.TryResolveWorldId(dataManager, entry.HomeWorldName)))
+			.Where(entry => entry.HomeWorldId != null)
+			.Select(entry => (entry.LodestoneId, entry.HomeWorldId!.Value))
+			.Distinct()
+			.ToArray();
+
+	private int QueuePastWorldRows(
+		IEnumerable<(ulong LodestoneId, uint HomeWorldId)> pastWorlds, long queuedAt) =>
+		pastWorlds.Sum(pastWorld => this.connection.Execute(
+			"INSERT OR IGNORE INTO AvatarWorldProbes (LodestoneId, QueuedAt) " +
+			"SELECT LodestoneId, ? FROM ResolvedCharacters WHERE LodestoneId = ? " +
+			"AND HomeWorldId <> ? AND AvatarUrlHash IS NOT NULL",
+			queuedAt, (long)pastWorld.LodestoneId, (long)pastWorld.HomeWorldId));
 
 	private T Read<T>(Func<T> body, T whenClosed) => this.storeLock.Read(body, whenClosed);
 	private T Write<T>(Func<T> body, T whenClosed) => this.storeLock.Write(body, whenClosed);
@@ -219,6 +257,7 @@ public sealed class AvatarWorldHistoryService(
 
 	private readonly CancellationTokenSource disposalCts = new();
 	private readonly SemaphoreSlim wake = new(0, 1);
+	private readonly ConcurrentQueue<ulong> newlyLinked = new();
 	private readonly SemaphoreSlim defaultAvatarGate = new(1, 1);
 	private readonly Lazy<IReadOnlyList<(string Name, uint Id)>> publicWorlds = new(
 		() => GameDataResolver.GetAllPublicWorldNames(dataManager)
@@ -249,6 +288,8 @@ public sealed class AvatarWorldHistoryService(
 		this.started = true;
 		this.queueEntry = requests.Add(Array.Empty<AvatarRequest>(), highPriority: false);
 		lodestoneCache.AvatarWorlds.ProbeQueued += this.Wake;
+		lodestoneCache.CharactersAdded += this.CheckLinked;
+		characterDirectory.LodestoneIdsAssigned += this.CheckLinked;
 		_ = Task.Run(() => this.RunProbesAsync(this.disposalCts.Token));
 	}
 
@@ -290,10 +331,47 @@ public sealed class AvatarWorldHistoryService(
 	public void Dispose()
 	{
 		lodestoneCache.AvatarWorlds.ProbeQueued -= this.Wake;
+		lodestoneCache.CharactersAdded -= this.CheckLinked;
+		characterDirectory.LodestoneIdsAssigned -= this.CheckLinked;
 		this.disposalCts.Cancel();
 		if (this.queueEntry != null)
 		{
 			requests.Remove(this.queueEntry);
+		}
+	}
+
+	private void CheckLinked(IReadOnlyList<ulong> lodestoneIds)
+	{
+		foreach (var lodestoneId in lodestoneIds)
+		{
+			this.newlyLinked.Enqueue(lodestoneId);
+		}
+
+		this.Wake();
+	}
+
+	private void QueueInGameTransfers()
+	{
+		var lodestoneIds = new HashSet<ulong>();
+		while (this.newlyLinked.TryDequeue(out var lodestoneId))
+		{
+			if (!echoList.IsPinnedLodestoneId(lodestoneId))
+			{
+				lodestoneIds.Add(lodestoneId);
+			}
+		}
+
+		if (lodestoneIds.Count == 0)
+		{
+			return;
+		}
+
+		var pastWorlds = AvatarWorldStore.ResolvePastWorlds(
+			characterDirectory.GetNamedHistoryWorlds(lodestoneIds), dataManager);
+		var queued = lodestoneCache.AvatarWorlds.QueuePastWorlds(pastWorlds, DateTime.UtcNow);
+		if (queued > 0)
+		{
+			log.Debug($"Avatar worlds: {queued} character(s) with an in-game transfer queued.");
 		}
 	}
 
@@ -315,6 +393,7 @@ public sealed class AvatarWorldHistoryService(
 		{
 			try
 			{
+				this.QueueInGameTransfers();
 				var pending =
 					lodestoneCache.AvatarWorlds.GetPendingProbes(MaxListedCharacters + 1);
 				if (pending.Count > 0)

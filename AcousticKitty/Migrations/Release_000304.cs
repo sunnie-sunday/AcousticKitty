@@ -4,8 +4,7 @@
 // SPDX-FileContributor: Contributions by /xivg/
 
 using System;
-using System.Linq;
-using AcousticKitty.Common;
+using AcousticKitty.Lodestone;
 
 namespace AcousticKitty.Migrations;
 
@@ -16,14 +15,8 @@ internal static class Release_000304
 
 	private static string QueueAvatarWorldProbes(ConfigurationTarget target)
 	{
-		var pastWorlds = target.CharacterDirectory.GetNamedHistoryWorlds()
-			.Select(entry => (entry.LodestoneId,
-				HomeWorldId: GameDataResolver.TryResolveWorldId(
-					target.DataManager, entry.HomeWorldName)))
-			.Where(entry => entry.HomeWorldId != null)
-			.Select(entry => (entry.LodestoneId, entry.HomeWorldId!.Value))
-			.Distinct()
-			.ToArray();
+		var pastWorlds = AvatarWorldStore.ResolvePastWorlds(
+			target.CharacterDirectory.GetNamedHistoryWorlds(), target.DataManager);
 		var queued = target.LodestoneCache.AvatarWorlds
 			.QueueKnownTransfers(pastWorlds, DateTime.UtcNow);
 		return $"{queued} character(s) with a known transfer queued for the avatar world probe";
