@@ -69,7 +69,15 @@ internal sealed class SearchTab(Plugin plugin)
 
 	private void DrawSearchInputs(GroupSearchService search, bool busy)
 	{
-		ImGui.Combo("Group Type", ref this.groupKindIndex, GroupKindNames, GroupKindNames.Length);
+		var shownKindIndex = this.groupKindIndex;
+		var kindPicked = ImGui.Combo(
+			"Group Type", ref this.groupKindIndex, GroupKindNames, GroupKindNames.Length);
+		if (kindPicked && this.groupKindIndex != shownKindIndex)
+		{
+			this.ResetMembersView();
+			search.ClearResults();
+		}
+
 		ImGui.Combo("Search By", ref this.searchModeIndex, SearchModeNames, SearchModeNames.Length);
 
 		var byRegion = GroupKinds[this.groupKindIndex].BelongsToRegion();

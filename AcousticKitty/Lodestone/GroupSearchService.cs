@@ -127,6 +127,20 @@ public sealed class GroupSearchService(
 		}
 	}
 
+	public void ClearResults()
+	{
+		lock (this.runGate)
+		{
+			this.searchCts?.Cancel();
+			this.errorMessage = null;
+			this.matchPage = null;
+			this.selectedGroup = null;
+			this.members = Array.Empty<GroupMemberViewModel>();
+			this.profileProgress = null;
+			this.state = GroupSearchState.Idle;
+		}
+	}
+
 	public void Cancel()
 	{
 		lock (this.runGate)
