@@ -50,7 +50,7 @@ public interface ILodestoneClient
 		string groupId,
 		int maxPages,
 		IDataManager dataManager,
-		Action<IReadOnlyList<MemberListEntry>, string?> onPageFetched,
+		Action<IReadOnlyList<MemberListEntry>, GroupSearchResult?> onPageFetched,
 		bool highPriority,
 		CancellationToken cancellationToken);
 
@@ -145,7 +145,7 @@ public sealed class LodestoneClient(IPluginLog log)
 		string groupId,
 		int maxPages,
 		IDataManager dataManager,
-		Action<IReadOnlyList<MemberListEntry>, string?> onPageFetched,
+		Action<IReadOnlyList<MemberListEntry>, GroupSearchResult?> onPageFetched,
 		bool highPriority,
 		CancellationToken cancellationToken)
 	{
@@ -153,13 +153,11 @@ public sealed class LodestoneClient(IPluginLog log)
 			.GetGroupMemberPageHtmlAsync(kind, groupId, 1, highPriority, cancellationToken)
 			.ConfigureAwait(false);
 
-		var freeCompanyName = kind == SocialGroupKind.FreeCompany
-			? LodestoneParser.ParseFreeCompanyName(firstPageHtml)
-			: null;
+		var header = LodestoneParser.ParseRosterHeader(dataManager, firstPageHtml, kind, groupId);
 
 		var firstPageMembers = LodestoneParser.ParseMemberListEntries(dataManager, firstPageHtml);
 		var members = new List<MemberListEntry>(firstPageMembers);
-		onPageFetched(firstPageMembers, freeCompanyName);
+		onPageFetched(firstPageMembers, header);
 
 		var pageCount = LodestoneParser.ParsePageCount(firstPageHtml);
 		var totalPages = Math.Min(pageCount, maxPages);
@@ -170,10 +168,10 @@ public sealed class LodestoneClient(IPluginLog log)
 				.ConfigureAwait(false);
 			var pageMembers = LodestoneParser.ParseMemberListEntries(dataManager, html);
 			members.AddRange(pageMembers);
-			onPageFetched(pageMembers, freeCompanyName);
+			onPageFetched(pageMembers, header);
 		}
 
-		return new GroupRoster(freeCompanyName, members, pageCount, pageCount <= maxPages);
+		return new GroupRoster(header, members, pageCount, pageCount <= maxPages);
 	}
 
 	private Task<string> GetGroupMemberPageHtmlAsync(

@@ -58,6 +58,7 @@ public sealed class GroupSearchService(
 
 	public GroupSearchPage? MatchPage => this.matchPage;
 	public GroupSearchResult? SelectedGroup => this.selectedGroup;
+	public SocialGroupKind Kind => this.currentKind;
 	public IReadOnlyList<GroupMemberViewModel> Members => this.members;
 	public ProfileFetchProgress? ProfileProgress => this.profileProgress;
 
@@ -111,6 +112,21 @@ public sealed class GroupSearchService(
 			selected: group,
 			ct => this.RunRosterAsync(this.currentKind, group.Id, ct, group.Name));
 
+	public void BackToSearch()
+	{
+		lock (this.runGate)
+		{
+			this.searchCts?.Cancel();
+			this.errorMessage = null;
+			this.selectedGroup = null;
+			this.members = Array.Empty<GroupMemberViewModel>();
+			this.profileProgress = null;
+			this.state = this.matchPage != null
+				? GroupSearchState.AwaitingSelection
+				: GroupSearchState.Idle;
+		}
+	}
+
 	public void Cancel()
 	{
 		lock (this.runGate)
@@ -162,10 +178,9 @@ public sealed class GroupSearchService(
 				var roster = await client
 					.GetGroupRosterAsync(
 						kind, groupId, MaxRosterPages, dataManager,
-						(pageEntries, resolvedFreeCompanyName) => this.ResolveEntries(
-							pageEntries, kind, knownFreeCompanyId,
-							resolvedFreeCompanyName ?? groupName, fromSearchTab: false,
-							cancellationToken),
+						(pageEntries, header) => this.ResolveEntries(
+							pageEntries, kind, knownFreeCompanyId, header?.Name ?? groupName,
+							fromSearchTab: false, cancellationToken),
 						highPriority: false,
 						cancellationToken)
 					.ConfigureAwait(false);
@@ -340,7 +355,11 @@ public sealed class GroupSearchService(
 		}
 
 		var match = matches.Results[0];
-		this.PublishIfCurrent(cancellationToken, () => this.selectedGroup = match);
+		this.PublishIfCurrent(cancellationToken, () =>
+		{
+			this.matchPage = matches;
+			this.selectedGroup = match;
+		});
 		await this.RunRosterAsync(kind, match.Id, cancellationToken, match.Name)
 			.ConfigureAwait(false);
 	}
@@ -365,19 +384,23 @@ public sealed class GroupSearchService(
 			var roster = await client
 				.GetGroupRosterAsync(
 					kind, groupId, MaxRosterPages, dataManager,
-					(pageEntries, freeCompanyName) =>
+					(pageEntries, header) =>
 					{
-						if (!named && freeCompanyName != null)
+						if (!named && header != null)
 						{
-							fetch = this.RenameRosterFetch(fetch, freeCompanyName);
+							fetch = this.RenameRosterFetch(fetch, header.Name);
 							named = true;
 						}
 
 						runMembers.AddRange(this.ResolveEntries(
-							pageEntries, kind, knownFreeCompanyId, freeCompanyName ?? knownGroupName,
+							pageEntries, kind, knownFreeCompanyId, header?.Name ?? knownGroupName,
 							fromSearchTab: true, cancellationToken));
 						var published = runMembers.ToArray();
-						this.PublishIfCurrent(cancellationToken, () => this.members = published);
+						this.PublishIfCurrent(cancellationToken, () =>
+						{
+							this.selectedGroup ??= header;
+							this.members = published;
+						});
 					},
 					highPriority: true,
 					cancellationToken)
@@ -495,7 +518,7 @@ public sealed class GroupSearchService(
 	{
 		if (!roster.IsComplete)
 		{
-			var name = roster.FreeCompanyName ?? groupId;
+			var name = roster.Header?.Name ?? groupId;
 			log.Information(
 				$"{kind.DisplayName()} {name} ({groupId}) roster cut at {MaxRosterPages} of its " +
 				$"{roster.PageCount} pages.");
@@ -504,7 +527,7 @@ public sealed class GroupSearchService(
 
 		if (freeCompanyId is { } id)
 		{
-			freeCompanies.RecordRosterFetched(id, roster.FreeCompanyName, startedUtc);
+			freeCompanies.RecordRosterFetched(id, roster.Header?.Name, startedUtc);
 		}
 	}
 

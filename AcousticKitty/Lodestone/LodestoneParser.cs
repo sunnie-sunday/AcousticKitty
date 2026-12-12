@@ -187,7 +187,9 @@ public static class LodestoneParser
 				: (uint?)null;
 			IReadOnlyList<string> iconUrls = sharedIconUrl != null
 				? new[] { sharedIconUrl }
-				: ParseGroupCrestLayers(entry, kind);
+				: ParseGroupCrestLayers(entry, kind == SocialGroupKind.PvpTeam
+					? "entry__pvpteam__search__crest"
+					: "entry__freecompany__crest");
 			results.Add(new GroupSearchResult(
 				segments[groupIndex + 1], name, worldId, dataCenterId, regionId, iconUrls));
 		}
@@ -217,12 +219,77 @@ public static class LodestoneParser
 				: null;
 	}
 
-	public static string? ParseFreeCompanyName(string html)
+	public static GroupSearchResult? ParseRosterHeader(
+		IDataManager dataManager, string html, SocialGroupKind kind, string groupId)
 	{
 		var doc = new HtmlDocument();
 		doc.LoadHtml(html);
+		var root = doc.DocumentNode;
 
-		return CleanText(SelectText(doc.DocumentNode, $"//p[{HasClass("entry__freecompany__name")}]"));
+		string? name;
+		string? placeText;
+		IReadOnlyList<string> iconUrls;
+		switch (kind)
+		{
+			case SocialGroupKind.FreeCompany:
+			{
+				var block = root.SelectSingleNode($"//a[{HasClass("entry__freecompany")}]");
+				name = CleanText(block?.SelectSingleNode(
+					$".//p[{HasClass("entry__freecompany__name")}]")?.InnerText);
+				placeText = block?.SelectNodes($".//p[{HasClass("entry__freecompany__gc")}]")
+					?.Select(node => CleanText(node.InnerText) ?? string.Empty)
+					.FirstOrDefault(text => WorldDataCenterRegex.IsMatch(text));
+				iconUrls = block != null
+					? ParseGroupCrestLayers(block, "entry__freecompany__crest")
+					: Array.Empty<string>();
+				break;
+			}
+			case SocialGroupKind.PvpTeam:
+			{
+				var block = root.SelectSingleNode($"//div[{HasClass("entry__pvpteam")}]");
+				name = CleanText(block?.SelectSingleNode(
+					$".//h2[{HasClass("entry__pvpteam__name--team")}]")?.InnerText);
+				placeText = CleanText(block?.SelectSingleNode(
+					$".//p[{HasClass("entry__pvpteam__name--dc")}]")?.InnerText);
+				iconUrls = block != null
+					? ParseGroupCrestLayers(block, "entry__pvpteam__crest")
+					: Array.Empty<string>();
+				break;
+			}
+			case SocialGroupKind.Linkshell or SocialGroupKind.CrossWorldLinkshell:
+			{
+				var heading = root.SelectSingleNode(
+					$"//h3[{HasClass("heading__linkshell__name")}]");
+				name = CleanText(string.Concat(heading?.ChildNodes
+					.Where(node => node.NodeType == HtmlNodeType.Text)
+					.Select(node => node.InnerText) ?? []));
+				placeText = CleanText(heading?.SelectSingleNode(
+					$"./span[{HasClass("heading__cwls__dcname")}]")?.InnerText);
+				iconUrls = kind == SocialGroupKind.Linkshell
+					? [LinkshellIconUrl]
+					: [CrossWorldLinkshellIconUrl];
+				break;
+			}
+			default:
+				throw new ArgumentOutOfRangeException(nameof(kind), kind, null);
+		}
+
+		if (string.IsNullOrEmpty(name))
+		{
+			return null;
+		}
+
+		(string? world, string? place) = string.IsNullOrEmpty(placeText)
+			? (null, null)
+			: SplitGroupWorldAndPlace(placeText);
+		var worldId = world != null ? GameDataResolver.TryResolveWorldId(dataManager, world) : null;
+		var dataCenterId = place != null
+			? GameDataResolver.TryResolveDataCenterId(dataManager, place)
+			: null;
+		var regionId = place != null && dataCenterId == null
+			? GameDataResolver.TryResolveRegionId(dataManager, place)
+			: null;
+		return new GroupSearchResult(groupId, name, worldId, dataCenterId, regionId, iconUrls);
 	}
 
 	public static LodestoneProfile ParseProfile(
@@ -276,11 +343,9 @@ public static class LodestoneParser
 	private const string CrossWorldLinkshellIconUrl =
 		"https://lds-img.finalfantasyxiv.com/h/5/4_6qlZUYui4tW5ktSgjd-uYbxk.png";
 
-	private static IReadOnlyList<string> ParseGroupCrestLayers(HtmlNode entry, SocialGroupKind kind)
+	private static IReadOnlyList<string> ParseGroupCrestLayers(HtmlNode entry, string crestClass)
 	{
-		var (baseClass, layerClass) = kind == SocialGroupKind.PvpTeam
-			? ("entry__pvpteam__search__crest__base", "entry__pvpteam__search__crest__image")
-			: ("entry__freecompany__crest__base", "entry__freecompany__crest__image");
+		var (baseClass, layerClass) = ($"{crestClass}__base", $"{crestClass}__image");
 
 		var layers = new List<string>();
 		var baseUrl = entry.SelectSingleNode($".//img[{HasClass(baseClass)}]")

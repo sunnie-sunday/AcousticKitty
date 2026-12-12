@@ -53,6 +53,22 @@ internal sealed class SearchTab(Plugin plugin)
 		var busy = search.State is GroupSearchState.SearchingGroups or GroupSearchState.FetchingRoster
 			or GroupSearchState.FetchingProfiles;
 
+		if (search.SelectedGroup is { } group)
+		{
+			this.DrawRosterHeader(search, group, busy);
+		}
+		else
+		{
+			this.DrawSearchInputs(search, busy);
+		}
+
+		ImGui.Separator();
+		ImGui.Spacing();
+		this.DrawResults(search);
+	}
+
+	private void DrawSearchInputs(GroupSearchService search, bool busy)
+	{
 		ImGui.Combo("Group Type", ref this.groupKindIndex, GroupKindNames, GroupKindNames.Length);
 		ImGui.Combo("Search By", ref this.searchModeIndex, SearchModeNames, SearchModeNames.Length);
 
@@ -87,19 +103,72 @@ internal sealed class SearchTab(Plugin plugin)
 		}
 
 		ImGui.EndDisabled();
+		SearchTab.DrawCancelButton(search, busy);
+	}
 
-		if (busy)
+	private void DrawRosterHeader(GroupSearchService search, GroupSearchResult group, bool busy)
+	{
+		ProfileView.DrawLayeredIcon(plugin, group.IconUrls, 64f);
+		ImGui.SameLine();
+		ImGui.BeginGroup();
+		ImGui.TextUnformatted(group.Name);
+		if (SearchTab.FormatPlaceLine(group) is { } placeLine)
 		{
-			ImGui.SameLine();
-			if (ImGui.Button("Cancel"))
-			{
-				search.Cancel();
-			}
+			ImGui.TextColored(ImGuiColors.DalamudGrey3, placeLine);
 		}
 
-		ImGui.Separator();
-		ImGui.Spacing();
+		var memberCount = search.Members.Count;
+		var countNote = search.State is GroupSearchState.Ready or GroupSearchState.FetchingProfiles
+			? memberCount == 1 ? ", 1 member" : $", {memberCount} members"
+			: string.Empty;
+		ImGui.TextColored(ImGuiColors.DalamudGrey3, search.Kind.DisplayName() + countNote);
+		ImGui.EndGroup();
 
+		if (ImGui.Button("Back to search"))
+		{
+			this.ResetMembersView();
+			search.BackToSearch();
+		}
+
+		SearchTab.DrawCancelButton(search, busy);
+	}
+
+	private static void DrawCancelButton(GroupSearchService search, bool busy)
+	{
+		if (!busy)
+		{
+			return;
+		}
+
+		ImGui.SameLine();
+		if (ImGui.Button("Cancel"))
+		{
+			search.Cancel();
+		}
+	}
+
+	private static string? FormatPlaceLine(GroupSearchResult group)
+	{
+		var dataManager = Plugin.DataManager;
+		var place = group.DataCenterId is { } dataCenterId
+			? GameDataResolver.ResolveDataCenterNameById(dataManager, dataCenterId)
+			: group.RegionId is { } regionId
+				? GameDataResolver.ResolveRegionName(dataManager, regionId)
+				: null;
+		var world = group.WorldId is { } worldId
+			? GameDataResolver.ResolveWorldName(dataManager, worldId)
+			: null;
+		return (world, place) switch
+		{
+			({ } worldName, { } placeName) => $"{worldName} [{placeName}]",
+			({ } worldName, null) => worldName,
+			(null, { } placeName) => $"[{placeName}]",
+			_ => null,
+		};
+	}
+
+	private void DrawResults(GroupSearchService search)
+	{
 		switch (search.State)
 		{
 			case GroupSearchState.SearchingGroups:
@@ -155,7 +224,10 @@ internal sealed class SearchTab(Plugin plugin)
 		var listedNote = matchPage.Total > MaxListedGroups
 			? $" The Lodestone lists the first {MaxListedGroups}."
 			: string.Empty;
-		ImGui.TextWrapped($"{matchPage.Total} groups found, pick one.{listedNote}");
+		var foundLine = matchPage.Total == 1
+			? "1 group found."
+			: $"{matchPage.Total} groups found, pick one.";
+		ImGui.TextWrapped(foundLine + listedNote);
 		ImGui.Spacing();
 
 		PagedList.DrawScrollableList(
@@ -172,15 +244,7 @@ internal sealed class SearchTab(Plugin plugin)
 
 	private void DrawGroupMatchRow(GroupSearchResult match)
 	{
-		var dataManager = Plugin.DataManager;
-		var place = match.DataCenterId is { } dataCenterId
-			? GameDataResolver.ResolveDataCenterNameById(dataManager, dataCenterId)
-			: match.RegionId is { } regionId
-				? GameDataResolver.ResolveRegionName(dataManager, regionId)
-				: string.Empty;
-		var worldLine = match.WorldId is { } worldId
-			? $"{GameDataResolver.ResolveWorldName(dataManager, worldId)} [{place}]"
-			: $"[{place}]";
+		var placeLine = SearchTab.FormatPlaceLine(match) ?? string.Empty;
 
 		var rowStart = ImGui.GetCursorScreenPos();
 		var rowWidth = ImGui.GetContentRegionAvail().X;
@@ -189,7 +253,7 @@ internal sealed class SearchTab(Plugin plugin)
 		ImGui.SameLine();
 		ImGui.BeginGroup();
 		ImGui.TextUnformatted(match.Name);
-		ImGui.TextColored(ImGuiColors.DalamudGrey3, worldLine);
+		ImGui.TextColored(ImGuiColors.DalamudGrey3, placeLine);
 		ImGui.EndGroup();
 
 		var rowHeight = ImGui.GetCursorScreenPos().Y - rowStart.Y;
