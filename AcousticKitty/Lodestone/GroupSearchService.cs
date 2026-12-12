@@ -422,9 +422,37 @@ public sealed class GroupSearchService(
 			this.UntrackRosterFetch(fetch);
 		}
 
-		this.PublishIfCurrent(cancellationToken, () => this.state = runMembers.Count == 0
-			? GroupSearchState.NoMembers
-			: GroupSearchState.Ready);
+		var finished = false;
+		this.PublishIfCurrent(cancellationToken, () =>
+		{
+			this.state = runMembers.Count == 0
+				? GroupSearchState.NoMembers
+				: GroupSearchState.Ready;
+			finished = true;
+		});
+		if (finished && kind is SocialGroupKind.Linkshell or SocialGroupKind.CrossWorldLinkshell)
+		{
+			this.QueueMemberFreeCompanies(runMembers);
+		}
+	}
+
+	private void QueueMemberFreeCompanies(IReadOnlyList<GroupMemberViewModel> runMembers)
+	{
+		var memberFreeCompanies = runMembers
+			.Select(member => member.Entry)
+			.Where(entry => entry.FreeCompanyId is { } id &&
+				FreeCompanyIds.HomeWorldId(id) == entry.HomeWorldId)
+			.GroupBy(entry => entry.FreeCompanyId!.Value)
+			.OrderByDescending(group => group.Count())
+			.Select(group => (Id: group.Key, Name: group
+				.Select(entry => entry.FreeCompanyName)
+				.FirstOrDefault(name => !string.IsNullOrEmpty(name))))
+			.ToArray();
+		foreach (var (id, name) in memberFreeCompanies)
+		{
+			_ = this.ForceResolveFreeCompanyRosterAsync(
+				id, name ?? id.ToString(CultureInfo.InvariantCulture));
+		}
 	}
 
 	private async Task FetchMemberProfilesAsync(
@@ -593,8 +621,7 @@ public sealed class GroupSearchService(
 		var resolvedEntries = new List<MemberListEntry>(entries.Count);
 		var profileMembers = new List<(GroupMemberViewModel Member, bool IsPrivate)>();
 
-		var tagSightings =
-			new List<(FreeCompanyTagSighting Sighting, KnownCharacter Known, string? Name)>();
+		var tagSightings = new List<FreeCompanyTagSighting>();
 
 		var ownNameWorldKey = this.OwnNameWorldKey();
 
@@ -668,7 +695,7 @@ public sealed class GroupSearchService(
 				FreeCompanyTagSighting.From(matchedCharacter, entry.FreeCompanyId, dataManager)
 					is { } tagSighting)
 			{
-				tagSightings.Add((tagSighting, matchedCharacter, entry.FreeCompanyName));
+				tagSightings.Add(tagSighting);
 			}
 
 			viewModel.IsPinned = echoList.IsPinnedLodestoneId(entry.CharacterId) ||
@@ -694,17 +721,7 @@ public sealed class GroupSearchService(
 			resolvedEntries, DateTime.UtcNow, freeCompanyKnown: kind != SocialGroupKind.PvpTeam);
 		this.ApplyStoredProfiles(profileMembers);
 
-		var learned = freeCompanies.RecordTags(
-			tagSightings.Select(tagSighting => tagSighting.Sighting).ToArray());
-		for (var i = 0; i < learned.Count; i++)
-		{
-			if (learned[i] && kind != SocialGroupKind.FreeCompany)
-			{
-				this.ForceResolveForHiddenWithTag(
-					tagSightings[i].Known, tagSightings[i].Sighting.FreeCompanyId,
-					tagSightings[i].Name);
-			}
-		}
+		freeCompanies.RecordTags(tagSightings.ToArray());
 
 		if (fromSearchTab)
 		{
