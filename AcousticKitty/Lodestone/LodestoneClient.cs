@@ -211,6 +211,9 @@ public sealed class LodestoneClient(IPluginLog log)
 	public Task WaitUntilAvailableAsync(CancellationToken cancellationToken) =>
 		this.pagePause.WaitAsync(cancellationToken);
 
+	public LodestonePause? PagePause => this.pagePause.Current;
+	public LodestonePause? AvatarPause => this.avatarPause.Current;
+
 	#endregion
 
 	#region Plumbing

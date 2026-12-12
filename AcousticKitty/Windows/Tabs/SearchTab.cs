@@ -64,6 +64,12 @@ internal sealed class SearchTab(Plugin plugin)
 
 		ImGui.Separator();
 		ImGui.Spacing();
+		if (busy && plugin.LodestoneClient.PagePause is { } pause)
+		{
+			ImGui.TextColored(
+				ImGuiColors.WarningForeground, pause.Describe("Lodestone requests"));
+		}
+
 		this.DrawResults(search);
 	}
 
@@ -100,10 +106,14 @@ internal sealed class SearchTab(Plugin plugin)
 		}
 
 		var searching = search.State == GroupSearchState.SearchingGroups;
-		ImGui.BeginDisabled(searching);
+		var input = this.searchModeIndex == (int)GroupSearchMode.Name
+			? this.nameInput
+			: this.idInput;
+		var canSearch = !searching && !string.IsNullOrWhiteSpace(input);
+		ImGui.BeginDisabled(!canSearch);
 		var clicked = ImGui.Button("Search");
 		ImGui.EndDisabled();
-		if ((clicked || enterPressed) && !searching)
+		if ((clicked || enterPressed) && canSearch)
 		{
 			var dataCenterOrRegion = areaIndex == 0 ? null : areaOptions[areaIndex];
 			this.SubmitSearch(search, dataCenterOrRegion);
@@ -192,7 +202,9 @@ internal sealed class SearchTab(Plugin plugin)
 		switch (search.State)
 		{
 			case GroupSearchState.SearchingGroups:
-				ImGui.TextWrapped("Searching...");
+				ImGui.TextWrapped(search.MatchPage != null && search.SelectedGroup == null
+					? $"Loading page {search.LoadingPage}..."
+					: "Searching...");
 				return;
 			case GroupSearchState.NoMembers:
 				ImGui.TextWrapped("This group has no members.");

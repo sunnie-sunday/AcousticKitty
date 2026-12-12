@@ -53,6 +53,7 @@ internal sealed class QueuesTab(Plugin plugin)
 		var rosterFetches = plugin.GroupSearchService.ActiveRosterFetches;
 		if (ImGui.BeginTabItem($"Rosters ({rosterFetches.Count})###QueuesRostersTab"))
 		{
+			QueuesTab.DrawPause(plugin.LodestoneClient.PagePause, "Lodestone requests");
 			QueuesTab.DrawQueue(
 				rosterFetches, "No roster is being fetched.", this.rosterFilterCache,
 				ref this.rosterNameFilter, ref this.rosterPage, fetch => fetch.Name,
@@ -64,6 +65,7 @@ internal sealed class QueuesTab(Plugin plugin)
 		var avatarCountLabel = avatars.HasMore ? $"{avatars.Count}+" : avatars.Count.ToString();
 		if (ImGui.BeginTabItem($"Avatars ({avatarCountLabel})###QueuesAvatarsTab"))
 		{
+			QueuesTab.DrawPause(plugin.LodestoneClient.AvatarPause, "Avatar requests");
 			QueuesTab.DrawQueue(
 				avatars, "No avatar is waiting.", this.avatarFilterCache,
 				ref this.avatarNameFilter, ref this.avatarPage, request => request.Name,
@@ -104,6 +106,7 @@ internal sealed class QueuesTab(Plugin plugin)
 				"Auto Lodestone queue", false, nearby.RunSearchOnce, "QueueRunSearch");
 		}
 
+		QueuesTab.DrawPause(plugin.LodestoneClient.PagePause, "Lodestone requests");
 		QueuesTab.DrawQueue(
 			this.GetProfileRows(nearby), "The Lodestone profile queue is empty.",
 			this.profileFilterCache, ref this.profileNameFilter, ref this.profilePage,
@@ -158,6 +161,14 @@ internal sealed class QueuesTab(Plugin plugin)
 			virtualizeUniformRows: true);
 
 		PagedList.DrawFilterAndPagerFooter(ref nameFilter, ref page, totalPages, idSuffix);
+	}
+
+	private static void DrawPause(LodestonePause? pause, string requests)
+	{
+		if (pause != null)
+		{
+			ImGui.TextColored(ImGuiColors.WarningForeground, pause.Describe(requests));
+		}
 	}
 
 	private static void DrawProfileRow(ProfileQueueRow row)

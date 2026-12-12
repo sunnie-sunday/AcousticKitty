@@ -136,3 +136,25 @@ public sealed class LodestoneMaintenanceException(TimeSpan? retryAfter)
 
 public sealed class LodestoneThrottledException(TimeSpan? retryAfter)
 	: LodestoneUnavailableException("The Lodestone is throttling requests.", retryAfter);
+
+public enum LodestonePauseReason
+{
+	Maintenance,
+	Throttled,
+	Unreachable,
+}
+
+public sealed record LodestonePause(LodestonePauseReason Reason, TimeSpan Remaining)
+{
+	public string Describe(string requests)
+	{
+		var reason = this.Reason switch
+		{
+			LodestonePauseReason.Maintenance => "maintenance",
+			LodestonePauseReason.Throttled => "throttled",
+			_ => "unreachable",
+		};
+		var seconds = (int)Math.Ceiling(this.Remaining.TotalSeconds);
+		return $"{requests} paused ({reason}), resuming in {seconds / 60}:{seconds % 60:00}.";
+	}
+}

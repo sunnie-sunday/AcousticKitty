@@ -53,16 +53,16 @@ public sealed class GroupSearchService(
 	#region Public API
 
 	public GroupSearchState State => this.state;
-
-	public string? ErrorMessage => this.errorMessage;
-
 	public GroupSearchPage? MatchPage => this.matchPage;
 	public GroupSearchResult? SelectedGroup => this.selectedGroup;
 	public SocialGroupKind Kind => this.currentKind;
 	public IReadOnlyList<GroupMemberViewModel> Members => this.members;
 	public ProfileFetchProgress? ProfileProgress => this.profileProgress;
 
+	public int LoadingPage { get; private set; }
 	public int ResolvedHiddenCount => Volatile.Read(ref this.resolvedHiddenCount);
+
+	public string? ErrorMessage => this.errorMessage;
 
 	public IReadOnlyList<RosterFetch> ActiveRosterFetches
 	{
@@ -95,6 +95,7 @@ public sealed class GroupSearchService(
 
 	public void ShowMatchesPage(int page)
 	{
+		this.LoadingPage = page;
 		var (kind, query, dataCenterOrRegion) =
 			(this.currentKind, this.currentQuery, this.currentDataCenterOrRegion);
 		this.Restart(

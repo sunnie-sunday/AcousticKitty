@@ -89,6 +89,21 @@ internal sealed class RequestPause
 	private readonly object gate = new();
 	private DateTime pausedUntilUtc = DateTime.MinValue;
 	private TimeSpan nextBackoff = InitialBackoff;
+	private LodestonePauseReason reason;
+
+	public LodestonePause? Current
+	{
+		get
+		{
+			lock (this.gate)
+			{
+				var remaining = this.pausedUntilUtc - DateTime.UtcNow;
+				return remaining > TimeSpan.Zero
+					? new LodestonePause(this.reason, remaining)
+					: null;
+			}
+		}
+	}
 
 	public TimeSpan Remaining
 	{
@@ -129,6 +144,12 @@ internal sealed class RequestPause
 			}
 
 			this.pausedUntilUtc = now + delay;
+			this.reason = ex switch
+			{
+				LodestoneMaintenanceException => LodestonePauseReason.Maintenance,
+				LodestoneThrottledException => LodestonePauseReason.Throttled,
+				_ => LodestonePauseReason.Unreachable,
+			};
 			return delay;
 		}
 	}
