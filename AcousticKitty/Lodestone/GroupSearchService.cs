@@ -262,7 +262,6 @@ public sealed class GroupSearchService(
 	{
 		this.searchCts?.Cancel();
 		this.disposalCts.Cancel();
-		this.disposalCts.Dispose();
 	}
 
 	#endregion

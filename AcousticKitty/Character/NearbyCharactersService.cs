@@ -161,7 +161,6 @@ public sealed partial class NearbyCharactersService : IDisposable
 		this.framework.Update -= this.OnFrameworkUpdate;
 		this.clientState.Logout -= this.OnLogout;
 		this.disposalCts.Cancel();
-		this.disposalCts.Dispose();
 	}
 
 	#endregion
