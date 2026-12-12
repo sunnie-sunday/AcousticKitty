@@ -183,8 +183,8 @@ internal sealed class DatabaseTab(Plugin plugin)
 			new CharacterRowData(
 				entry.RowKey,
 				entry.IsPinned,
-				ProfileView.ResolveAvatarUrl(
-					entry.Profile?.Value, entry.AvatarUrlHash, entry.World),
+				ProfileView.ResolveAvatar(
+					entry.Profile?.Value, entry.Name, entry.AvatarUrlHash, entry.World),
 				primaryLine,
 				badge,
 				IsBusy: false,

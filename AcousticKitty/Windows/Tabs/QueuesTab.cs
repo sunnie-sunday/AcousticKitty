@@ -22,9 +22,12 @@ internal sealed class QueuesTab(Plugin plugin)
 	private int profilePage;
 	private string rosterNameFilter = string.Empty;
 	private int rosterPage;
+	private string avatarNameFilter = string.Empty;
+	private int avatarPage;
 
 	private readonly FilterCache<ProfileQueueRow> profileFilterCache = new();
 	private readonly FilterCache<RosterFetch> rosterFilterCache = new();
+	private readonly FilterCache<AvatarRequest> avatarFilterCache = new();
 
 	private IReadOnlyList<NearbyMemberViewModel>? profileRowsQueue;
 	private int profileRowsPinCount = -1;
@@ -54,6 +57,17 @@ internal sealed class QueuesTab(Plugin plugin)
 				rosterFetches, "No roster is being fetched.", this.rosterFilterCache,
 				ref this.rosterNameFilter, ref this.rosterPage, fetch => fetch.Name,
 				"RosterQueue", QueuesTab.DrawRosterRow);
+			ImGui.EndTabItem();
+		}
+
+		var avatars = plugin.AvatarRequests.Pending;
+		var avatarCountLabel = avatars.HasMore ? $"{avatars.Count}+" : avatars.Count.ToString();
+		if (ImGui.BeginTabItem($"Avatars ({avatarCountLabel})###QueuesAvatarsTab"))
+		{
+			QueuesTab.DrawQueue(
+				avatars, "No avatar is waiting.", this.avatarFilterCache,
+				ref this.avatarNameFilter, ref this.avatarPage, request => request.Name,
+				"AvatarQueue", QueuesTab.DrawAvatarRow);
 			ImGui.EndTabItem();
 		}
 
@@ -157,6 +171,12 @@ internal sealed class QueuesTab(Plugin plugin)
 		ImGui.TextUnformatted(fetch.Name);
 		ImGui.TextColored(
 			ImGuiColors.DalamudGrey3, $"{fetch.Kind.DisplayName()} ID: {fetch.GroupId}");
+	}
+
+	private static void DrawAvatarRow(AvatarRequest request)
+	{
+		ImGui.TextUnformatted($"{request.Name} @ {request.WorldName}");
+		ImGui.TextColored(ImGuiColors.DalamudGrey3, $"Avatar ID {request.AvatarHash}");
 	}
 
 	private sealed record ProfileQueueRow(string Name, string WorldName, string IdLabel, ulong Id);

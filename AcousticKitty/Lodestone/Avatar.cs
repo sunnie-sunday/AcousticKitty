@@ -4,15 +4,13 @@
 // SPDX-FileContributor: Contributions by /xivg/
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using AcousticKitty.Character;
-using AcousticKitty.Common;
-using AcousticKitty.Echo;
 using Dalamud.Interface.Textures.TextureWraps;
 using Dalamud.Plugin.Services;
 
@@ -20,7 +18,7 @@ namespace AcousticKitty.Lodestone;
 
 internal static class AvatarUrlBuilder
 {
-	private const string DefaultAvatarHash = "c21f969b5f03d33d43e04f8f136e7682";
+	internal const string DefaultAvatarHash = "c21f969b5f03d33d43e04f8f136e7682";
 
 	public static string? ExtractHash(string? scrapedAvatarUrl)
 	{
@@ -47,7 +45,153 @@ internal static class AvatarUrlBuilder
 	}
 }
 
-public sealed class AvatarTextureCache(ILodestoneClient client, ITextureProvider textureProvider)
+public sealed class AvatarRequest(string name, string worldName, string avatarHash)
+{
+	private string? url;
+
+	public string Name { get; } = name;
+	public string WorldName { get; } = worldName;
+	public string AvatarHash { get; } = avatarHash;
+	public string Url => this.url ??= AvatarUrlBuilder.Build(this.AvatarHash, this.WorldName)!;
+
+	public static AvatarRequest? For(string name, string? avatarUrlHash, string? worldName) =>
+		string.IsNullOrEmpty(worldName)
+			? null
+			: new AvatarRequest(
+				name, worldName,
+				string.IsNullOrEmpty(avatarUrlHash)
+					? AvatarUrlBuilder.DefaultAvatarHash
+					: avatarUrlHash);
+}
+
+public sealed class AvatarRequestBoard
+{
+	private readonly object gate = new();
+	private readonly List<Entry> display = new();
+	private readonly List<Entry> probes = new();
+	private AvatarRequestList pending = AvatarRequestList.Empty;
+
+	public AvatarRequestList Pending => Volatile.Read(ref this.pending);
+
+	public Entry Add(IReadOnlyList<AvatarRequest> requests, bool highPriority)
+	{
+		var entry = new Entry(requests);
+		lock (this.gate)
+		{
+			(highPriority ? this.display : this.probes).Add(entry);
+			this.Publish();
+		}
+
+		return entry;
+	}
+
+	public void Set(Entry entry, IReadOnlyList<AvatarRequest> requests, bool hasMore = false)
+	{
+		lock (this.gate)
+		{
+			entry.Requests = requests;
+			entry.Sent = 0;
+			entry.HasMore = hasMore;
+			this.Publish();
+		}
+	}
+
+	public void Advance(Entry entry)
+	{
+		lock (this.gate)
+		{
+			if (entry.Sent < entry.Requests.Count)
+			{
+				entry.Sent++;
+				this.Publish();
+			}
+		}
+	}
+
+	public void Remove(Entry entry)
+	{
+		lock (this.gate)
+		{
+			if (this.display.Remove(entry) || this.probes.Remove(entry))
+			{
+				this.Publish();
+			}
+		}
+	}
+
+	private void Publish() =>
+		Volatile.Write(
+			ref this.pending, new AvatarRequestList(this.display.Concat(this.probes).ToArray()));
+
+	public sealed class Entry(IReadOnlyList<AvatarRequest> requests)
+	{
+		internal IReadOnlyList<AvatarRequest> Requests { get; set; } = requests;
+		internal int Sent { get; set; }
+
+		internal bool HasMore { get; set; }
+	}
+
+	public sealed class AvatarRequestList : IReadOnlyList<AvatarRequest>
+	{
+		internal static readonly AvatarRequestList Empty = new(Array.Empty<Entry>());
+
+		private readonly (IReadOnlyList<AvatarRequest> Requests, int Start)[] segments;
+		private readonly int[] ends;
+
+		internal AvatarRequestList(IReadOnlyList<Entry> entries)
+		{
+			this.HasMore = entries.Any(entry => entry.HasMore);
+			this.segments = entries
+				.Where(entry => entry.Sent < entry.Requests.Count)
+				.Select(entry => (entry.Requests, entry.Sent))
+				.ToArray();
+			this.ends = new int[this.segments.Length];
+			var total = 0;
+			for (var i = 0; i < this.segments.Length; i++)
+			{
+				total += this.segments[i].Requests.Count - this.segments[i].Start;
+				this.ends[i] = total;
+			}
+		}
+
+		public int Count => this.ends.Length == 0 ? 0 : this.ends[^1];
+
+		public bool HasMore { get; }
+
+		public AvatarRequest this[int index]
+		{
+			get
+			{
+				if ((uint)index >= (uint)this.Count)
+				{
+					throw new ArgumentOutOfRangeException(nameof(index));
+				}
+
+				var found = Array.BinarySearch(this.ends, index);
+				var segment = found < 0 ? ~found : found + 1;
+				var segmentStart = segment == 0 ? 0 : this.ends[segment - 1];
+				var (requests, start) = this.segments[segment];
+				return requests[start + index - segmentStart];
+			}
+		}
+
+		public IEnumerator<AvatarRequest> GetEnumerator()
+		{
+			foreach (var (requests, start) in this.segments)
+			{
+				for (var i = start; i < requests.Count; i++)
+				{
+					yield return requests[i];
+				}
+			}
+		}
+
+		IEnumerator IEnumerable.GetEnumerator() => this.GetEnumerator();
+	}
+}
+
+public sealed class AvatarTextureCache(
+	ILodestoneClient client, ITextureProvider textureProvider, AvatarRequestBoard requests)
 	: IDisposable
 {
 	private const int MaxCachedTextures = 5_000;
@@ -58,7 +202,16 @@ public sealed class AvatarTextureCache(ILodestoneClient client, ITextureProvider
 	private readonly LinkedList<string> usageOrder = new();
 	private readonly object gate = new();
 
-	public Task<IDalamudTextureWrap?> GetOrFetchAsync(string url, CancellationToken cancellationToken)
+	public Task<IDalamudTextureWrap?> GetOrFetchAsync(
+		AvatarRequest request, CancellationToken cancellationToken) =>
+		this.GetOrFetchAsync(request.Url, request, cancellationToken);
+
+	public Task<IDalamudTextureWrap?> GetOrFetchAsync(
+		string url, CancellationToken cancellationToken) =>
+		this.GetOrFetchAsync(url, null, cancellationToken);
+
+	private Task<IDalamudTextureWrap?> GetOrFetchAsync(
+		string url, AvatarRequest? request, CancellationToken cancellationToken)
 	{
 		lock (this.gate)
 		{
@@ -70,9 +223,10 @@ public sealed class AvatarTextureCache(ILodestoneClient client, ITextureProvider
 			}
 
 			var node = this.usageOrder.AddFirst(url);
+			var listed = request != null ? requests.Add([request], highPriority: true) : null;
 			var task = this.FetchAsync(url, cancellationToken);
 			this.cache[url] = (task, node);
-			this.HandleCompletion(url, task);
+			this.HandleCompletion(url, task, listed);
 			this.EvictOldestIfOverCapacity();
 			return task;
 		}
@@ -101,11 +255,17 @@ public sealed class AvatarTextureCache(ILodestoneClient client, ITextureProvider
 		}
 	}
 
-	private void HandleCompletion(string url, Task<IDalamudTextureWrap?> task)
+	private void HandleCompletion(
+		string url, Task<IDalamudTextureWrap?> task, AvatarRequestBoard.Entry? listed)
 	{
 		_ = task.ContinueWith(
 			completed =>
 			{
+				if (listed != null)
+				{
+					requests.Remove(listed);
+				}
+
 				lock (this.gate)
 				{
 					var stillCurrent = this.cache.TryGetValue(url, out var current) && current.Task == task;
@@ -159,278 +319,6 @@ public sealed class AvatarTextureCache(ILodestoneClient client, ITextureProvider
 
 			this.cache.Clear();
 			this.usageOrder.Clear();
-		}
-	}
-}
-
-public sealed class AvatarWorldHistoryService(
-	ILodestoneClient client,
-	CharacterDirectory characterDirectory,
-	LodestoneCache lodestoneCache,
-	EchoList echoList,
-	IDataManager dataManager,
-	IPluginLog log) : IDisposable
-{
-	private const int MaxFailedRuns = 3;
-	private static readonly TimeSpan RetryDelay = TimeSpan.FromMinutes(1);
-
-	private readonly CancellationTokenSource disposalCts = new();
-	private readonly SemaphoreSlim wake = new(0, 1);
-	private readonly SemaphoreSlim defaultAvatarGate = new(1, 1);
-	private readonly Lazy<IReadOnlyList<(string Name, uint Id)>> publicWorlds = new(
-		() => GameDataResolver.GetAllPublicWorldNames(dataManager)
-			.Select(name => (Name: name, Id: GameDataResolver.TryResolveWorldId(dataManager, name)))
-			.Where(world => world.Id != null)
-			.Select(world => (world.Name, world.Id!.Value))
-			.ToArray());
-
-	private byte[]? defaultAvatarBytes;
-	private bool started;
-
-	private enum ProbeOutcome
-	{
-		Complete,
-		Unavailable,
-		Failed,
-	}
-
-	public void Start()
-	{
-		if (this.started)
-		{
-			return;
-		}
-
-		this.started = true;
-		lodestoneCache.AvatarWorlds.ProbeQueued += this.Wake;
-		_ = Task.Run(() => this.RunProbesAsync(this.disposalCts.Token));
-	}
-
-	public async Task DiscoverWorldHistoryAsync(
-		ulong contentId, string? avatarUrlHash, string currentWorldName, CancellationToken cancellationToken)
-	{
-		if (string.IsNullOrEmpty(avatarUrlHash))
-		{
-			return;
-		}
-
-		var alreadyOnFile = characterDirectory.GetHistoryWorldNames(contentId).ToHashSet();
-		var candidateWorlds = this.publicWorlds.Value
-			.Where(world => world.Name != currentWorldName && !alreadyOnFile.Contains(world.Name))
-			.ToArray();
-		await this.ProbeWorldsAsync(
-				avatarUrlHash, candidateWorlds,
-				world => characterDirectory.RecordNameHistory(
-					contentId, string.Empty, world.Name, DateTime.UtcNow),
-				cancellationToken)
-			.ConfigureAwait(false);
-	}
-
-	public void Dispose()
-	{
-		lodestoneCache.AvatarWorlds.ProbeQueued -= this.Wake;
-		this.disposalCts.Cancel();
-	}
-
-	private void Wake()
-	{
-		try
-		{
-			this.wake.Release();
-		}
-		catch (SemaphoreFullException)
-		{
-		}
-	}
-
-	private async Task RunProbesAsync(CancellationToken cancellationToken)
-	{
-		while (!cancellationToken.IsCancellationRequested)
-		{
-			try
-			{
-				if (lodestoneCache.AvatarWorlds.GetNextProbe() is { } probe)
-				{
-					await this.RunProbeAsync(probe, cancellationToken).ConfigureAwait(false);
-				}
-				else
-				{
-					await this.wake.WaitAsync(cancellationToken).ConfigureAwait(false);
-				}
-			}
-			catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-			{
-				return;
-			}
-			catch (Exception ex)
-			{
-				log.Error(ex, "Avatar world probe failed; retrying shortly.");
-				await AvatarWorldHistoryService.DelayAsync(RetryDelay, cancellationToken)
-					.ConfigureAwait(false);
-			}
-		}
-	}
-
-	private async Task RunProbeAsync(AvatarWorldProbe probe, CancellationToken cancellationToken)
-	{
-		var store = lodestoneCache.AvatarWorlds;
-		var lodestoneId = probe.LodestoneId;
-		if (echoList.IsPinnedLodestoneId(lodestoneId) ||
-			probe is not { AvatarUrlHash: { } avatarUrlHash, HomeWorldId: { } currentWorldId })
-		{
-			store.DropProbe(lodestoneId);
-			return;
-		}
-
-		var known = store.GetKnownWorlds(lodestoneId);
-		var candidateWorlds = this.publicWorlds.Value
-			.Where(world => world.Id != currentWorldId && !known.Contains(world.Id))
-			.ToArray();
-		var found = 0;
-		var outcome = await this.ProbeWorldsAsync(
-				avatarUrlHash, candidateWorlds,
-				world =>
-				{
-					store.RecordWorld(lodestoneId, world.Id, DateTime.UtcNow);
-					found++;
-				},
-				cancellationToken)
-			.ConfigureAwait(false);
-
-		var summary =
-			$"Avatar worlds of {probe.Name} ({lodestoneId}): " +
-			$"{found} world(s) found in {candidateWorlds.Length} probed";
-		if (outcome == ProbeOutcome.Complete)
-		{
-			store.FinishProbe(lodestoneId, DateTime.UtcNow);
-			log.Debug($"{summary}.");
-			return;
-		}
-
-		if (outcome == ProbeOutcome.Failed &&
-			store.CountFailedRun(lodestoneId, DateTime.UtcNow) >= MaxFailedRuns)
-		{
-			store.FinishProbe(lodestoneId, DateTime.UtcNow);
-			log.Debug($"{summary}, some failed in {MaxFailedRuns} runs; given up.");
-			return;
-		}
-
-		if (outcome == ProbeOutcome.Unavailable)
-		{
-			store.RequeueProbe(lodestoneId, DateTime.UtcNow);
-		}
-
-		log.Debug($"{summary}, some failed; queued again.");
-		await AvatarWorldHistoryService.DelayAsync(RetryDelay, cancellationToken)
-			.ConfigureAwait(false);
-	}
-
-	private async Task<ProbeOutcome> ProbeWorldsAsync(
-		string avatarUrlHash,
-		IReadOnlyList<(string Name, uint Id)> worlds,
-		Action<(string Name, uint Id)> onFound,
-		CancellationToken cancellationToken)
-	{
-		if (worlds.Count == 0)
-		{
-			return ProbeOutcome.Complete;
-		}
-
-		byte[] defaultBytes;
-		try
-		{
-			defaultBytes = await this.GetDefaultAvatarBytesAsync(cancellationToken).ConfigureAwait(false);
-		}
-		catch (OperationCanceledException)
-		{
-			throw;
-		}
-		catch (Exception ex)
-		{
-			log.Verbose($"AvatarWorldHistoryService: couldn't fetch the default-avatar reference: {ex.Message}");
-			return AvatarWorldHistoryService.OutcomeOf(ex);
-		}
-
-		var outcome = ProbeOutcome.Complete;
-		foreach (var world in worlds)
-		{
-			cancellationToken.ThrowIfCancellationRequested();
-
-			if (AvatarUrlBuilder.Build(avatarUrlHash, world.Name) is not { } url)
-			{
-				continue;
-			}
-
-			byte[] probeBytes;
-			try
-			{
-				probeBytes = await client
-					.GetAvatarBytesAsync(url, highPriority: false, cancellationToken)
-					.ConfigureAwait(false);
-			}
-			catch (OperationCanceledException)
-			{
-				throw;
-			}
-			catch (Exception ex)
-			{
-				log.Verbose(
-					$"AvatarWorldHistoryService: probe of \"{world.Name}\" failed: {ex.Message}");
-				if (outcome != ProbeOutcome.Failed)
-				{
-					outcome = AvatarWorldHistoryService.OutcomeOf(ex);
-				}
-				continue;
-			}
-
-			if (!probeBytes.AsSpan().SequenceEqual(defaultBytes))
-			{
-				onFound(world);
-			}
-		}
-
-		return outcome;
-	}
-
-	private static ProbeOutcome OutcomeOf(Exception ex) =>
-		ex is LodestoneUnavailableException ? ProbeOutcome.Unavailable : ProbeOutcome.Failed;
-
-	private static async Task DelayAsync(TimeSpan delay, CancellationToken cancellationToken)
-	{
-		try
-		{
-			await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
-		}
-		catch (OperationCanceledException)
-		{
-		}
-	}
-
-	private async Task<byte[]> GetDefaultAvatarBytesAsync(CancellationToken cancellationToken)
-	{
-		if (this.defaultAvatarBytes is { } cached)
-		{
-			return cached;
-		}
-
-		await this.defaultAvatarGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-		try
-		{
-			if (this.defaultAvatarBytes is { } cachedAfterWait)
-			{
-				return cachedAfterWait;
-			}
-
-			var referenceUrl = AvatarUrlBuilder.Build(null, "Excalibur")!;
-			var bytes = await client
-				.GetAvatarBytesAsync(referenceUrl, highPriority: false, cancellationToken)
-				.ConfigureAwait(false);
-			this.defaultAvatarBytes = bytes;
-			return bytes;
-		}
-		finally
-		{
-			this.defaultAvatarGate.Release();
 		}
 	}
 }

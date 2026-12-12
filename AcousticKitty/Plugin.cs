@@ -46,6 +46,8 @@ public sealed class Plugin : IDalamudPlugin
 
 	internal LodestoneClient LodestoneClient { get; }
 	internal AvatarTextureCache AvatarTextureCache { get; }
+
+	internal AvatarRequestBoard AvatarRequests { get; }
 	internal GroupSearchService GroupSearchService { get; }
 	internal NearbyCharactersService NearbyCharactersService { get; }
 	internal DatabaseOverviewService DatabaseOverviewService { get; }
@@ -93,9 +95,10 @@ public sealed class Plugin : IDalamudPlugin
 		this.LodestoneClient = new LodestoneClient(Log);
 		this.echoList =
 			new EchoList(PluginInterface.AssemblyLocation.DirectoryName!, DataManager, Log);
+		this.AvatarRequests = new AvatarRequestBoard();
 		this.avatarWorldHistoryService = new AvatarWorldHistoryService(
 			this.LodestoneClient, this.characterDirectory, this.lodestoneCache, this.echoList,
-			DataManager, Log);
+			this.AvatarRequests, DataManager, Log);
 		this.ProfileRefresh = new ProfileRefresh(
 			this.LodestoneClient,
 			this.lodestoneCache,
@@ -105,7 +108,8 @@ public sealed class Plugin : IDalamudPlugin
 			PluginInterface.Manifest.AssemblyVersion.ToString(),
 			DataManager,
 			Log);
-		this.AvatarTextureCache = new AvatarTextureCache(this.LodestoneClient, TextureProvider);
+		this.AvatarTextureCache = new AvatarTextureCache(
+			this.LodestoneClient, TextureProvider, this.AvatarRequests);
 		this.GroupSearchService = new GroupSearchService(
 			this.LodestoneClient,
 			this.lodestoneCache,

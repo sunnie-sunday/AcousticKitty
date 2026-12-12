@@ -17,7 +17,7 @@ namespace AcousticKitty.Windows.Views;
 internal sealed record CharacterRowData(
 	string Id,
 	bool IsPinned,
-	string? AvatarUrl,
+	AvatarRequest? Avatar,
 	string PrimaryLine,
 	string? BadgeLine,
 	bool IsBusy,
@@ -56,7 +56,7 @@ internal static class MemberRow
 			StatusBadge.DrawOverlay(row.Id, status, rowStart, rowWidth);
 		}
 
-		ProfileView.DrawAvatar(plugin, row.AvatarUrl, 64f);
+		ProfileView.DrawAvatar(plugin, row.Avatar, 64f);
 
 		ImGui.SameLine();
 		ImGui.BeginGroup();

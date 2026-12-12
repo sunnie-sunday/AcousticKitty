@@ -751,9 +751,9 @@ public sealed class GroupSearchService(
 			if (fromSearchTab)
 			{
 				var worldName = GameDataResolver.ResolveWorldName(dataManager, entry.HomeWorldId);
-				if (AvatarUrlBuilder.Build(entry.AvatarUrlHash, worldName) is { } prefetchUrl)
+				if (AvatarRequest.For(entry.Name, entry.AvatarUrlHash, worldName) is { } prefetch)
 				{
-					_ = avatarCache.GetOrFetchAsync(prefetchUrl, cancellationToken);
+					_ = avatarCache.GetOrFetchAsync(prefetch, cancellationToken);
 				}
 			}
 		}

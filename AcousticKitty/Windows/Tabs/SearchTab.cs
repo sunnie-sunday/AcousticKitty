@@ -312,7 +312,8 @@ internal sealed class SearchTab(Plugin plugin)
 			new CharacterRowData(
 				member.Entry.CharacterId.ToString(),
 				member.IsPinned,
-				ProfileView.ResolveAvatarUrl(member.Profile, member.Entry.AvatarUrlHash, fallbackWorld),
+				ProfileView.ResolveAvatar(
+					member.Profile, member.Entry.Name, member.Entry.AvatarUrlHash, fallbackWorld),
 				primaryLine,
 				badge,
 				IsBusy: member.IsFetchingProfile,

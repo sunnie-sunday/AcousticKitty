@@ -51,7 +51,8 @@ internal static class NearbyMemberRow
 			new CharacterRowData(
 				data.ContentId.ToString(),
 				member.IsPinned,
-				ProfileView.ResolveAvatarUrl(member.Profile, member.AvatarUrlHash, member.WorldName),
+				ProfileView.ResolveAvatar(
+					member.Profile, data.Name, member.AvatarUrlHash, member.WorldName),
 				primaryLine,
 				badge,
 				IsBusy: member.IsSearching,

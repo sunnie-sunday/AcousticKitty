@@ -606,7 +606,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 				this.lodestoneCache.TryGetById(lodestoneId.Value) is { } stored)
 			{
 				_ = this.DiscoverPinnedWorldHistoryAsync(
-					contentId, stored.AvatarUrlHash,
+					contentId, stored.Name, stored.AvatarUrlHash,
 					GameDataResolver.ResolveWorldName(this.dataManager, stored.HomeWorldId));
 			}
 		}
@@ -731,12 +731,13 @@ public sealed partial class NearbyCharactersService : IDisposable
 	}
 
 	private async Task DiscoverPinnedWorldHistoryAsync(
-		ulong contentId, string? avatarUrlHash, string worldName)
+		ulong contentId, string name, string? avatarUrlHash, string worldName)
 	{
 		try
 		{
 			await this.avatarWorldHistory
-				.DiscoverWorldHistoryAsync(contentId, avatarUrlHash, worldName, this.disposalCts.Token)
+				.DiscoverWorldHistoryAsync(
+					contentId, name, avatarUrlHash, worldName, this.disposalCts.Token)
 				.ConfigureAwait(false);
 		}
 		catch (OperationCanceledException)
