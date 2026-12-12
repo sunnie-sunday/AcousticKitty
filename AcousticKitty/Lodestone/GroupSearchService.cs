@@ -262,13 +262,20 @@ public sealed class GroupSearchService(
 	internal void ApplyFetchedProfile(
 		ulong lodestoneId, LodestoneProfile profile, DateTime fetchedAtUtc)
 	{
-		foreach (var member in this.members)
+		var matched = this.members
+			.Where(member => member.Entry.CharacterId == lodestoneId)
+			.ToArray();
+		if (matched.Length == 0)
 		{
-			if (member.Entry.CharacterId == lodestoneId)
-			{
-				member.Profile = profile;
-				member.ProfileParsedAtUtc = fetchedAtUtc;
-			}
+			return;
+		}
+
+		var history = this.LoadNameHistory(matched);
+		foreach (var member in matched)
+		{
+			member.Profile = profile;
+			member.ProfileParsedAtUtc = fetchedAtUtc;
+			member.NameHistory = history.For(member.KnownCharacter, lodestoneId, profile);
 		}
 	}
 
@@ -563,6 +570,12 @@ public sealed class GroupSearchService(
 		}
 	}
 
+	private NameHistoryLookup LoadNameHistory(IReadOnlyCollection<GroupMemberViewModel> members) =>
+		NameHistoryLookup.Load(
+			characterDirectory, lodestoneCache, dataManager,
+			members.Select(member => member.KnownCharacter).OfType<KnownCharacter>(),
+			members.Select(member => member.Entry.CharacterId));
+
 	private string? OwnNameWorldKey() =>
 		playerState.IsLoaded
 			? CharacterKey.Build(playerState.CharacterName, playerState.HomeWorld.RowId)
@@ -753,14 +766,11 @@ public sealed class GroupSearchService(
 
 		if (fromSearchTab)
 		{
-			var nameHistories = characterDirectory.GetNameHistories(
-				collected.Select(member => member.KnownCharacter?.Data.ContentId).OfType<ulong>());
+			var history = this.LoadNameHistory(collected);
 			foreach (var member in collected)
 			{
-				if (member.KnownCharacter is { } known)
-				{
-					member.NameHistory = nameHistories.GetValueOrDefault(known.Data.ContentId);
-				}
+				member.NameHistory =
+					history.For(member.KnownCharacter, member.Entry.CharacterId, member.Profile);
 			}
 		}
 

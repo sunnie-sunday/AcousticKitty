@@ -28,17 +28,7 @@ internal static class CharacterDataView
 			"Home World", GameDataResolver.ResolveWorldName(dataManager, data.HomeWorldId),
 			compareProfile != null && ProfileView.HomeWorldDrifted(data, compareProfile));
 
-		if (nameHistory != null)
-		{
-			var otherNames = nameHistory
-				.Where(entry => !string.IsNullOrEmpty(entry.Name))
-				.Select(entry => $"{entry.Name}@{entry.HomeWorldName}")
-				.ToArray();
-			if (otherNames.Length > 0)
-			{
-				ProfileView.DrawField("Also known as", string.Join(", ", otherNames));
-			}
-		}
+		ProfileView.DrawAlsoKnownAs(nameHistory);
 		ProfileView.DrawField(
 			"Location seen", GameDataResolver.ResolveTerritoryName(dataManager, data.TerritoryId));
 		ProfileView.DrawField(

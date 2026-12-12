@@ -253,16 +253,17 @@ public sealed partial class NearbyCharactersService : IDisposable
 
 		this.characterDirectory.PromoteMatureConflictHolds(scanUtc);
 
-		var nameHistories =
-			this.characterDirectory.GetNameHistories(snapshots.Select(data => data.ContentId));
-		var liveList = new List<NearbyMemberViewModel>(snapshots.Count);
-		foreach (var data in snapshots)
+		var nearbyKnown = snapshots
+			.Select(data => this.characterDirectory.TryGetByContentId(data.ContentId))
+			.OfType<KnownCharacter>()
+			.ToArray();
+		var history = NameHistoryLookup.Load(
+			this.characterDirectory, this.lodestoneCache, this.dataManager, nearbyKnown,
+			nearbyKnown.Select(known => known.LodestoneId).OfType<ulong>());
+		var liveList = new List<NearbyMemberViewModel>(nearbyKnown.Length);
+		foreach (var known in nearbyKnown)
 		{
-			if (this.characterDirectory.TryGetByContentId(data.ContentId) is { } known)
-			{
-				liveList.Add(this.BuildViewModel(
-					known, nameHistories.GetValueOrDefault(data.ContentId)));
-			}
+			liveList.Add(this.BuildViewModel(known, history));
 		}
 
 		this.currentlyNearby = liveList;
@@ -416,8 +417,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 			known, false, null, null, isSearching, worldName, string.Empty);
 	}
 
-	private NearbyMemberViewModel BuildViewModel(
-		KnownCharacter known, IReadOnlyList<NameHistoryEntry>? nameHistory)
+	private NearbyMemberViewModel BuildViewModel(KnownCharacter known, NameHistoryLookup history)
 	{
 		var isPinned = this.echoList.IsPinned(known.Data.ContentId, known.LodestoneId);
 		var entry = known.LodestoneId is { } lodestoneId
@@ -434,7 +434,8 @@ public sealed partial class NearbyCharactersService : IDisposable
 		var isSearching = known.Data.ContentId == this.activeContentIdOrZero;
 		return new NearbyMemberViewModel(
 			known, isPinned, profile, avatarUrlHash, isSearching, worldName, dataCenterName,
-			profileParsedAtUtc, known.LookupState == NearbyLookupState.ConflictHold, nameHistory);
+			profileParsedAtUtc, known.LookupState == NearbyLookupState.ConflictHold,
+			history.For(known, known.LodestoneId, profile));
 	}
 
 	private async Task DrainQueueAsync()

@@ -134,12 +134,34 @@ internal static class ProfileView
 		IReadOnlyList<NameHistoryEntry>? nameHistory = null, DateTime? parsedAtUtc = null)
 	{
 		ProfileView.DrawIdentityFields(profile, compareData, parsedAtUtc);
+		if (compareData == null)
+		{
+			ProfileView.DrawAlsoKnownAs(nameHistory);
+		}
+
 		ProfileView.DrawTransfers(profile, nameHistory);
 		ProfileView.DrawCoreFields(profile);
 
 		if (profile.IsPartiallyPrivate)
 		{
 			ImGui.TextColored(ImGuiColors.ErrorForeground, "This character's profile is private.");
+		}
+	}
+
+	public static void DrawAlsoKnownAs(IReadOnlyList<NameHistoryEntry>? nameHistory)
+	{
+		if (nameHistory == null)
+		{
+			return;
+		}
+
+		var otherNames = nameHistory
+			.Where(entry => !string.IsNullOrEmpty(entry.Name))
+			.Select(entry => $"{entry.Name}@{entry.HomeWorldName}")
+			.ToArray();
+		if (otherNames.Length > 0)
+		{
+			ProfileView.DrawField("Also known as", string.Join(", ", otherNames));
 		}
 	}
 
