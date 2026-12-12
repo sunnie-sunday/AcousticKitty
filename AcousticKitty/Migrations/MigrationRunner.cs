@@ -42,6 +42,7 @@ internal static class MigrationRunner
 	private static readonly Migration<ConfigurationTarget>[] ConfigurationMigrations =
 	[
 		new("0.3.3", "legacy Echo store and free company tags", Release_000303.Configuration),
+		new("0.3.4", "avatar world probes for known transfers", Release_000304.Configuration),
 	];
 
 	public static SQLiteConnection OpenStore(

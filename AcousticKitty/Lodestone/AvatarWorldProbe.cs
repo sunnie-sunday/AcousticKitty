@@ -129,6 +129,38 @@ public sealed class AvatarWorldStore
 		this.Write(() => this.connection.Execute(
 			"DELETE FROM AvatarWorldProbes WHERE LodestoneId = ?", (long)lodestoneId));
 
+	/// <summary>
+	/// Migration for queuing known transfers prior to <c>v0.3.4</c>.
+	/// </summary>
+	internal int QueueKnownTransfers(
+		IReadOnlyCollection<(ulong LodestoneId, uint HomeWorldId)> pastWorlds,
+		DateTime queuedAtUtc) =>
+		this.Write(
+			() =>
+			{
+				var queuedAt = UtcTimestamp.ToStored(queuedAtUtc);
+				var queued = 0;
+				this.connection.RunInTransaction(() =>
+				{
+					queued += this.connection.Execute(
+						"INSERT OR IGNORE INTO AvatarWorldProbes (LodestoneId, QueuedAt) " +
+						"SELECT DISTINCT n.LodestoneId, ? FROM LodestoneNames n " +
+						"JOIN ResolvedCharacters r ON r.LodestoneId = n.LodestoneId " +
+						"WHERE n.HomeWorldId <> r.HomeWorldId AND r.AvatarUrlHash IS NOT NULL",
+						queuedAt);
+					foreach (var (lodestoneId, homeWorldId) in pastWorlds)
+					{
+						queued += this.connection.Execute(
+							"INSERT OR IGNORE INTO AvatarWorldProbes (LodestoneId, QueuedAt) " +
+							"SELECT LodestoneId, ? FROM ResolvedCharacters WHERE LodestoneId = ? " +
+							"AND HomeWorldId <> ? AND AvatarUrlHash IS NOT NULL",
+							queuedAt, (long)lodestoneId, (long)homeWorldId);
+					}
+				});
+				return queued;
+			},
+			0);
+
 	internal bool QueueProbe(ulong lodestoneId, DateTime queuedAtUtc) =>
 		this.connection.Execute(
 			"INSERT OR IGNORE INTO AvatarWorldProbes (LodestoneId, QueuedAt) VALUES (?, ?)",
