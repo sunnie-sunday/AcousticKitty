@@ -33,6 +33,7 @@ public sealed partial class LodestoneCache : IDisposable
 	private readonly StoreLock storeLock = new();
 	private readonly IPluginLog log;
 	private long? resolvedCount;
+	private bool probeQueued;
 
 	#region Public API
 
@@ -58,6 +59,7 @@ public sealed partial class LodestoneCache : IDisposable
 				"CREATE INDEX IF NOT EXISTS ResolvedCharacters_LastName " +
 				"ON ResolvedCharacters (substr(Name, instr(Name, ' ') + 1) COLLATE NOCASE)");
 			this.FreeCompanies = new FreeCompanyStore(this.connection, this.storeLock);
+			this.AvatarWorlds = new AvatarWorldStore(this.connection, this.storeLock);
 			DatabaseMaintenance.Start(this.connection, this.storeLock, 32, migrated, log);
 		}
 		catch
@@ -71,6 +73,7 @@ public sealed partial class LodestoneCache : IDisposable
 	}
 
 	public FreeCompanyStore FreeCompanies { get; }
+	public AvatarWorldStore AvatarWorlds { get; }
 
 	public UnseenPages Unseen { get; }
 
@@ -130,9 +133,9 @@ public sealed partial class LodestoneCache : IDisposable
 		ulong? freeCompanyId,
 		string? freeCompanyName,
 		bool freeCompanyKnown) =>
-		this.Write(() => this.connection.RunInTransaction(() => this.Upsert(
+		this.WriteResolved(() => this.Upsert(
 			lodestoneId, name, homeWorldId, resolvedAtUtc, avatarUrlHash, freeCompanyId,
-			freeCompanyName, freeCompanyKnown, profileFetchedAtUtc: null)));
+			freeCompanyName, freeCompanyKnown, profileFetchedAtUtc: null));
 
 	public void SaveResolvedIds(IReadOnlyList<MemberListEntry> entries, DateTime resolvedAtUtc,
 		bool freeCompanyKnown)
@@ -142,7 +145,7 @@ public sealed partial class LodestoneCache : IDisposable
 			return;
 		}
 
-		this.Write(() => this.connection.RunInTransaction(() =>
+		this.WriteResolved(() =>
 		{
 			foreach (var entry in entries)
 			{
@@ -151,14 +154,14 @@ public sealed partial class LodestoneCache : IDisposable
 					entry.AvatarUrlHash, entry.FreeCompanyId, entry.FreeCompanyName,
 					freeCompanyKnown, profileFetchedAtUtc: null);
 			}
-		}));
+		});
 	}
 
 	public void SaveCachedProfile(LodestoneProfile profile, DateTime fetchedAtUtc) =>
-		this.Write(() => this.connection.RunInTransaction(() => this.Upsert(
+		this.WriteResolved(() => this.Upsert(
 			profile.LodestoneId, profile.Name, profile.HomeWorldId, fetchedAtUtc,
 			profile.AvatarUrlHash, profile.FreeCompanyId, profile.FreeCompanyName,
-			freeCompanyKnown: profile.IsFreeCompanyKnown, profileFetchedAtUtc: fetchedAtUtc)));
+			freeCompanyKnown: profile.IsFreeCompanyKnown, profileFetchedAtUtc: fetchedAtUtc));
 
 	public IReadOnlyList<ResolvedCharacterEntry> GetResolvedForLodestoneIds(
 		IEnumerable<ulong> lodestoneIds) =>
@@ -179,6 +182,7 @@ public sealed partial class LodestoneCache : IDisposable
 		{
 			this.connection.Execute(
 				"DELETE FROM LodestoneNames WHERE LodestoneId = ?", (long)lodestoneId);
+			this.AvatarWorlds.Delete(lodestoneId);
 			this.resolvedCount -= this.connection.Execute(
 				"DELETE FROM ResolvedCharacters WHERE LodestoneId = ?", (long)lodestoneId);
 		}));
@@ -256,6 +260,21 @@ public sealed partial class LodestoneCache : IDisposable
 
 	private void Write(Action body) => this.storeLock.Write(body);
 
+	private void WriteResolved(Action upserts)
+	{
+		var queued = false;
+		this.Write(() =>
+		{
+			this.probeQueued = false;
+			this.connection.RunInTransaction(upserts);
+			queued = this.probeQueued;
+		});
+		if (queued)
+		{
+			this.AvatarWorlds.NotifyProbeQueued();
+		}
+	}
+
 	private void CountResolvedInBackground() =>
 		_ = Task.Run(() =>
 		{
@@ -316,8 +335,7 @@ public sealed partial class LodestoneCache : IDisposable
 			row.FcN = null;
 		}
 
-		var hash = AvatarHashes.ToStored(avatarUrlHash);
-		if (hash != null || worldChanged)
+		if (AvatarHashes.ToStored(avatarUrlHash) is { } hash)
 		{
 			row.AvatarUrlHash = hash;
 		}
@@ -338,6 +356,12 @@ public sealed partial class LodestoneCache : IDisposable
 		else
 		{
 			this.connection.Update(row);
+		}
+
+		if (worldChanged && row.AvatarUrlHash != null &&
+			this.AvatarWorlds.QueueProbe(lodestoneId, DateTime.UtcNow))
+		{
+			this.probeQueued = true;
 		}
 	}
 

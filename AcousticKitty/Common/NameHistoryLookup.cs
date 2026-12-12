@@ -17,15 +17,18 @@ internal sealed class NameHistoryLookup
 	private readonly IDataManager dataManager;
 	private readonly IReadOnlyDictionary<ulong, IReadOnlyList<NameHistoryEntry>> inGame;
 	private readonly ILookup<ulong, OldLodestoneName> oldNames;
+	private readonly ILookup<ulong, AvatarWorld> avatarWorlds;
 
 	private NameHistoryLookup(
 		IDataManager dataManager,
 		IReadOnlyDictionary<ulong, IReadOnlyList<NameHistoryEntry>> inGame,
-		ILookup<ulong, OldLodestoneName> oldNames)
+		ILookup<ulong, OldLodestoneName> oldNames,
+		ILookup<ulong, AvatarWorld> avatarWorlds)
 	{
 		this.dataManager = dataManager;
 		this.inGame = inGame;
 		this.oldNames = oldNames;
+		this.avatarWorlds = avatarWorlds;
 	}
 
 	public static NameHistoryLookup Load(
@@ -33,13 +36,16 @@ internal sealed class NameHistoryLookup
 		LodestoneCache lodestoneCache,
 		IDataManager dataManager,
 		IEnumerable<KnownCharacter> known,
-		IEnumerable<ulong> lodestoneIds) =>
-		new(
+		IEnumerable<ulong> lodestoneIds)
+	{
+		var ids = lodestoneIds.Distinct().ToArray();
+		return new(
 			dataManager,
 			characterDirectory.GetNameHistories(
 				known.Select(character => character.Data.ContentId)),
-			lodestoneCache.GetOldNames(lodestoneIds.Distinct().ToArray())
-				.ToLookup(name => name.LodestoneId));
+			lodestoneCache.GetOldNames(ids).ToLookup(name => name.LodestoneId),
+			lodestoneCache.AvatarWorlds.GetWorlds(ids).ToLookup(world => world.LodestoneId));
+	}
 
 	public IReadOnlyList<NameHistoryEntry>? For(
 		KnownCharacter? character, ulong? lodestoneId, LodestoneProfile? profile)
@@ -68,9 +74,20 @@ internal sealed class NameHistoryLookup
 				!entries.Any(entry =>
 					NameHistoryLookup.SameName(entry.Name, entry.HomeWorldName, name)))
 			.ToArray();
-		return entries.Count + lodestone.Length == 0
+		var listedWorlds = shown.Select(pair => pair.World)
+			.Concat(entries.Select(entry => entry.HomeWorldName))
+			.Concat(lodestone.Select(entry => entry.HomeWorldName))
+			.ToHashSet(StringComparer.OrdinalIgnoreCase);
+		var probed = (lodestoneId is { } probedId
+				? this.avatarWorlds[probedId]
+				: Enumerable.Empty<AvatarWorld>())
+			.Select(world => new NameHistoryEntry(
+				string.Empty, this.WorldName(world.HomeWorldId), world.FoundAtUtc))
+			.Where(entry => !listedWorlds.Contains(entry.HomeWorldName))
+			.ToArray();
+		return entries.Count + lodestone.Length + probed.Length == 0
 			? null
-			: entries.Concat(lodestone)
+			: entries.Concat(lodestone).Concat(probed)
 				.OrderByDescending(entry => entry.SeenUntilUtc)
 				.ToArray();
 	}

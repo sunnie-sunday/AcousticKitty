@@ -94,7 +94,8 @@ public sealed class Plugin : IDalamudPlugin
 		this.echoList =
 			new EchoList(PluginInterface.AssemblyLocation.DirectoryName!, DataManager, Log);
 		this.avatarWorldHistoryService = new AvatarWorldHistoryService(
-			this.LodestoneClient, this.characterDirectory, DataManager, Log);
+			this.LodestoneClient, this.characterDirectory, this.lodestoneCache, this.echoList,
+			DataManager, Log);
 		this.ProfileRefresh = new ProfileRefresh(
 			this.LodestoneClient,
 			this.lodestoneCache,
@@ -147,6 +148,8 @@ public sealed class Plugin : IDalamudPlugin
 		PluginInterface.UiBuilder.Draw += this.WindowSystem.Draw;
 		PluginInterface.UiBuilder.OpenConfigUi += this.ToggleConfigUi;
 		PluginInterface.UiBuilder.OpenMainUi += this.ToggleMainUi;
+
+		this.avatarWorldHistoryService.Start();
 	}
 
 	public void Dispose()
@@ -160,6 +163,7 @@ public sealed class Plugin : IDalamudPlugin
 		this.mainWindow.Dispose();
 
 		this.NearbyCharactersService.Dispose();
+		this.avatarWorldHistoryService.Dispose();
 		this.GroupSearchService.Dispose();
 		this.AvatarTextureCache.Dispose();
 		this.LodestoneClient.Dispose();
