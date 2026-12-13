@@ -90,20 +90,24 @@ public sealed class AvatarRequestBoard
 		lock (this.gate)
 		{
 			entry.Requests = requests;
-			entry.Sent = 0;
 			entry.HasMore = hasMore;
 			this.Publish();
 		}
 	}
 
-	public void Advance(Entry entry)
+	public void Complete(Entry entry, AvatarRequest request)
 	{
 		lock (this.gate)
 		{
-			if (entry.Sent < entry.Requests.Count)
+			var requests = entry.Requests;
+			for (var i = 0; i < requests.Count; i++)
 			{
-				entry.Sent++;
-				this.Publish();
+				if (ReferenceEquals(requests[i], request))
+				{
+					entry.Requests = requests.Take(i).Concat(requests.Skip(i + 1)).ToArray();
+					this.Publish();
+					return;
+				}
 			}
 		}
 	}
@@ -126,7 +130,6 @@ public sealed class AvatarRequestBoard
 	public sealed class Entry(IReadOnlyList<AvatarRequest> requests)
 	{
 		internal IReadOnlyList<AvatarRequest> Requests { get; set; } = requests;
-		internal int Sent { get; set; }
 
 		internal bool HasMore { get; set; }
 	}
@@ -135,21 +138,21 @@ public sealed class AvatarRequestBoard
 	{
 		internal static readonly AvatarRequestList Empty = new(Array.Empty<Entry>());
 
-		private readonly (IReadOnlyList<AvatarRequest> Requests, int Start)[] segments;
+		private readonly IReadOnlyList<AvatarRequest>[] segments;
 		private readonly int[] ends;
 
 		internal AvatarRequestList(IReadOnlyList<Entry> entries)
 		{
 			this.HasMore = entries.Any(entry => entry.HasMore);
 			this.segments = entries
-				.Where(entry => entry.Sent < entry.Requests.Count)
-				.Select(entry => (entry.Requests, entry.Sent))
+				.Select(entry => entry.Requests)
+				.Where(requests => requests.Count > 0)
 				.ToArray();
 			this.ends = new int[this.segments.Length];
 			var total = 0;
 			for (var i = 0; i < this.segments.Length; i++)
 			{
-				total += this.segments[i].Requests.Count - this.segments[i].Start;
+				total += this.segments[i].Count;
 				this.ends[i] = total;
 			}
 		}
@@ -170,18 +173,17 @@ public sealed class AvatarRequestBoard
 				var found = Array.BinarySearch(this.ends, index);
 				var segment = found < 0 ? ~found : found + 1;
 				var segmentStart = segment == 0 ? 0 : this.ends[segment - 1];
-				var (requests, start) = this.segments[segment];
-				return requests[start + index - segmentStart];
+				return this.segments[segment][index - segmentStart];
 			}
 		}
 
 		public IEnumerator<AvatarRequest> GetEnumerator()
 		{
-			foreach (var (requests, start) in this.segments)
+			foreach (var requests in this.segments)
 			{
-				for (var i = start; i < requests.Count; i++)
+				foreach (var request in requests)
 				{
-					yield return requests[i];
+					yield return request;
 				}
 			}
 		}

@@ -66,13 +66,15 @@ public sealed class LodestoneClient(IPluginLog log)
 {
 	private const string Host = "na.finalfantasyxiv.com";
 	private const string HeavyTrafficText = "The server is experiencing unusually heavy traffic";
+	private const int AvatarBurst = 50;
+	private const int MaxConnectionsPerHost = 6;
 	private const string UserAgent =
 		"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +
 		"Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0";
 
 	private readonly RateLimiter profileRateLimiter = new(TimeSpan.FromSeconds(1));
 	private readonly RateLimiter rosterRateLimiter = new(TimeSpan.FromSeconds(1));
-	private readonly RateLimiter avatarRateLimiter = new(TimeSpan.FromMilliseconds(20));
+	private readonly RateLimiter avatarRateLimiter = new(TimeSpan.FromSeconds(1), AvatarBurst);
 
 	private readonly RequestPause pagePause = new();
 	private readonly RequestPause avatarPause = new();
@@ -301,9 +303,15 @@ public sealed class LodestoneClient(IPluginLog log)
 	private async Task<byte[]> SendForBytesAsync(string url, CancellationToken cancellationToken)
 	{
 		var client = this.GetOrCreateHttpClient();
+		using var request = new HttpRequestMessage(HttpMethod.Get, url)
+		{
+			Version = HttpVersion.Version20,
+			VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
+		};
 		using var response = await LodestoneClient
 			.WithNetworkErrorsAsUnavailableAsync(
-				() => client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken),
+				() => client.SendAsync(
+					request, HttpCompletionOption.ResponseHeadersRead, cancellationToken),
 				cancellationToken)
 			.ConfigureAwait(false);
 		var bytes = await LodestoneClient
@@ -411,6 +419,7 @@ public sealed class LodestoneClient(IPluginLog log)
 			{
 				AutomaticDecompression = DecompressionMethods.All,
 				ConnectTimeout = TimeSpan.FromSeconds(15),
+				MaxConnectionsPerServer = MaxConnectionsPerHost,
 			};
 			var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20) };
 			client.DefaultRequestHeaders.UserAgent.ParseAdd(LodestoneClient.UserAgent);

@@ -309,16 +309,16 @@ public sealed class AvatarWorldHistoryService(
 		var candidateWorlds = this.publicWorlds.Value
 			.Where(world => world.Name != currentWorldName && !alreadyOnFile.Contains(world.Name))
 			.ToArray();
-		var listed = requests.Add(
-			AvatarWorldHistoryService.RequestsFor(name, avatarUrlHash, candidateWorlds),
-			highPriority: false);
+		var listedRequests =
+			AvatarWorldHistoryService.RequestsFor(name, avatarUrlHash, candidateWorlds);
+		var listed = requests.Add(listedRequests, highPriority: false);
 		try
 		{
 			await this.ProbeWorldsAsync(
 					avatarUrlHash, candidateWorlds,
 					world => characterDirectory.RecordNameHistory(
 						contentId, string.Empty, world.Name, DateTime.UtcNow),
-					() => requests.Advance(listed),
+					index => requests.Complete(listed, listedRequests[index]),
 					cancellationToken)
 				.ConfigureAwait(false);
 		}
@@ -451,24 +451,29 @@ public sealed class AvatarWorldHistoryService(
 			probe.Name ?? string.Empty, avatarUrlHash, candidateWorlds);
 		this.ShowQueue(running, lodestoneId, pending);
 		var found = 0;
-		var sent = 0;
+		var answered = new bool[running.Length];
+		var answeredGate = new object();
 		var outcome = await this.ProbeWorldsAsync(
 				avatarUrlHash, candidateWorlds,
 				world =>
 				{
 					store.RecordWorld(lodestoneId, world.Id, DateTime.UtcNow);
-					found++;
+					Interlocked.Increment(ref found);
 				},
-				() =>
+				index =>
 				{
-					sent++;
-					if (Interlocked.Exchange(ref this.waitingChanged, 0) == 1)
+					lock (answeredGate)
 					{
-						this.ShowQueue(running[sent..], lodestoneId);
-					}
-					else
-					{
-						requests.Advance(this.queueEntry!);
+						answered[index] = true;
+						if (Interlocked.Exchange(ref this.waitingChanged, 0) == 1)
+						{
+							this.ShowQueue(
+								running.Where((_, i) => !answered[i]).ToArray(), lodestoneId);
+						}
+						else
+						{
+							requests.Complete(this.queueEntry!, running[index]);
+						}
 					}
 				},
 				cancellationToken)
@@ -507,7 +512,7 @@ public sealed class AvatarWorldHistoryService(
 		string avatarUrlHash,
 		IReadOnlyList<(string Name, uint Id)> worlds,
 		Action<(string Name, uint Id)> onFound,
-		Action onRequested,
+		Action<int> onRequested,
 		CancellationToken cancellationToken)
 	{
 		if (worlds.Count == 0)
@@ -530,49 +535,56 @@ public sealed class AvatarWorldHistoryService(
 			return AvatarWorldHistoryService.OutcomeOf(ex);
 		}
 
-		var outcome = ProbeOutcome.Complete;
-		foreach (var world in worlds)
+		var outcomes = await Task
+			.WhenAll(worlds.Select((world, index) => this.ProbeWorldAsync(
+				avatarUrlHash, world, defaultBytes, onFound, () => onRequested(index),
+				cancellationToken)))
+			.ConfigureAwait(false);
+		return outcomes.Contains(ProbeOutcome.Failed) ? ProbeOutcome.Failed
+			: outcomes.Contains(ProbeOutcome.Unavailable) ? ProbeOutcome.Unavailable
+			: ProbeOutcome.Complete;
+	}
+
+	private async Task<ProbeOutcome> ProbeWorldAsync(
+		string avatarUrlHash,
+		(string Name, uint Id) world,
+		byte[] defaultBytes,
+		Action<(string Name, uint Id)> onFound,
+		Action onRequested,
+		CancellationToken cancellationToken)
+	{
+		if (AvatarUrlBuilder.Build(avatarUrlHash, world.Name) is not { } url)
 		{
-			cancellationToken.ThrowIfCancellationRequested();
-
-			if (AvatarUrlBuilder.Build(avatarUrlHash, world.Name) is not { } url)
-			{
-				onRequested();
-				continue;
-			}
-
-			byte[] probeBytes;
-			try
-			{
-				probeBytes = await client
-					.GetAvatarBytesAsync(url, highPriority: false, cancellationToken)
-					.ConfigureAwait(false);
-			}
-			catch (OperationCanceledException)
-			{
-				throw;
-			}
-			catch (Exception ex)
-			{
-				log.Verbose(
-					$"AvatarWorldHistoryService: probe of \"{world.Name}\" failed: {ex.Message}");
-				if (outcome != ProbeOutcome.Failed)
-				{
-					outcome = AvatarWorldHistoryService.OutcomeOf(ex);
-				}
-
-				onRequested();
-				continue;
-			}
-
 			onRequested();
-			if (!probeBytes.AsSpan().SequenceEqual(defaultBytes))
-			{
-				onFound(world);
-			}
+			return ProbeOutcome.Complete;
 		}
 
-		return outcome;
+		byte[] probeBytes;
+		try
+		{
+			probeBytes = await client
+				.GetAvatarBytesAsync(url, highPriority: false, cancellationToken)
+				.ConfigureAwait(false);
+		}
+		catch (OperationCanceledException)
+		{
+			throw;
+		}
+		catch (Exception ex)
+		{
+			log.Verbose(
+				$"AvatarWorldHistoryService: probe of \"{world.Name}\" failed: {ex.Message}");
+			onRequested();
+			return AvatarWorldHistoryService.OutcomeOf(ex);
+		}
+
+		onRequested();
+		if (!probeBytes.AsSpan().SequenceEqual(defaultBytes))
+		{
+			onFound(world);
+		}
+
+		return ProbeOutcome.Complete;
 	}
 
 	private static AvatarRequest[] RequestsFor(
