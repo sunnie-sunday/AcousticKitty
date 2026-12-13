@@ -46,15 +46,15 @@ public sealed class DatabaseOverviewService
 		this.matchedTier = new DirectoryTier(
 			[
 				NearbyLookupState.Found, NearbyLookupState.AccessRestricted,
-				NearbyLookupState.Deleted, NearbyLookupState.Transferred,
+				NearbyLookupState.Deleted, NearbyLookupState.Transferred, NearbyLookupState.Error,
 			],
-			RequiresLodestoneId: true, pinnedContentIds, this.pinnedLodestoneIds);
+			HasLodestoneId: true, pinnedContentIds, this.pinnedLodestoneIds);
 		this.hiddenTier = new DirectoryTier(
 			[
 				NearbyLookupState.NotFound, NearbyLookupState.Error,
 				NearbyLookupState.ConflictHold,
 			],
-			RequiresLodestoneId: false, pinnedContentIds,
+			HasLodestoneId: false, pinnedContentIds,
 			this.pinnedLodestoneIds);
 		this.Pinned = new DatabasePageSource("Stalkers", this.LoadPinned, log);
 		this.Matched = new DatabasePageSource(

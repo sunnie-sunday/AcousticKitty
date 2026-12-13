@@ -553,7 +553,7 @@ public sealed partial class CharacterDirectory : IDisposable
 
 public sealed record DirectoryTier(
 	IReadOnlyList<NearbyLookupState> States,
-	bool RequiresLodestoneId,
+	bool HasLodestoneId,
 	IReadOnlyCollection<ulong> ExcludedContentIds,
 	IReadOnlyCollection<ulong> ExcludedLodestoneIds);
 
@@ -565,21 +565,11 @@ public sealed class DirectoryPages(SQLiteConnection connection, StoreLock storeL
 		this.Read(
 			() =>
 			{
-				var states = DirectoryPages.StateList(tier);
-				var count = connection.ExecuteScalar<int>(
-					$"SELECT COUNT(*) FROM KnownCharacters WHERE LookupState IN ({states})");
-				var excluded = tier.ExcludedContentIds.Concat(tier.ExcludedLodestoneIds)
-					.Select(id => (object)(long)id)
-					.ToArray();
-				return excluded.Length == 0
-					? count
-					: count - connection.ExecuteScalar<int>(
-						"SELECT COUNT(*) FROM KnownCharacters WHERE (ContentId IN " +
-						$"({SqlText.Placeholders(tier.ExcludedContentIds.Count)}) " +
-						"OR LodestoneId IN " +
-						$"({SqlText.Placeholders(tier.ExcludedLodestoneIds.Count)})) " +
-						$"AND +LookupState IN ({states})",
-						excluded);
+				var (condition, args) = DirectoryPages.TierCondition(tier, filter: null);
+				return connection.ExecuteScalar<int>(
+					"SELECT COUNT(*) FROM KnownCharacters " +
+					$"WHERE LookupState IN ({DirectoryPages.StateList(tier)}){condition}",
+					args);
 			},
 			0);
 
@@ -636,10 +626,7 @@ public sealed class DirectoryPages(SQLiteConnection connection, StoreLock storeL
 	{
 		var sql = filter != null ? " AND " + NameFilter.EitherRange("") : string.Empty;
 		var args = new List<object>(filter != null ? NameFilter.EitherArgs(filter) : []);
-		if (tier.RequiresLodestoneId)
-		{
-			sql += " AND LodestoneId IS NOT NULL";
-		}
+		sql += tier.HasLodestoneId ? " AND LodestoneId IS NOT NULL" : " AND LodestoneId IS NULL";
 
 		if (tier.ExcludedContentIds.Count > 0)
 		{

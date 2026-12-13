@@ -366,9 +366,23 @@ public sealed class AvatarWorldHistoryService(
 			return;
 		}
 
-		var pastWorlds = AvatarWorldStore.ResolvePastWorlds(
-			characterDirectory.GetNamedHistoryWorlds(lodestoneIds), dataManager);
-		var queued = lodestoneCache.AvatarWorlds.QueuePastWorlds(pastWorlds, DateTime.UtcNow);
+		int queued;
+		try
+		{
+			var pastWorlds = AvatarWorldStore.ResolvePastWorlds(
+				characterDirectory.GetNamedHistoryWorlds(lodestoneIds), dataManager);
+			queued = lodestoneCache.AvatarWorlds.QueuePastWorlds(pastWorlds, DateTime.UtcNow);
+		}
+		catch
+		{
+			foreach (var lodestoneId in lodestoneIds)
+			{
+				this.newlyLinked.Enqueue(lodestoneId);
+			}
+
+			throw;
+		}
+
 		if (queued > 0)
 		{
 			log.Debug($"Avatar worlds: {queued} character(s) with an in-game transfer queued.");

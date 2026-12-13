@@ -63,6 +63,7 @@ public sealed class GroupSearchService(
 		string nameOrId,
 		string? dataCenterOrRegion)
 	{
+		this.LoadingPage = 1;
 		this.currentKind = kind;
 		this.currentQuery = nameOrId.Trim();
 		this.currentDataCenterOrRegion = dataCenterOrRegion;
@@ -520,8 +521,8 @@ public sealed class GroupSearchService(
 			{
 				this.ResolveMatchedMember(unresolved.Data.ContentId, entry.CharacterId);
 				viewModel.KnownCharacter = characterDirectory.TryGetByContentId(unresolved.Data.ContentId);
-				var wasHidden = unresolved.LookupState is
-					NearbyLookupState.NotFound or NearbyLookupState.Error;
+				var wasHidden = unresolved is { LookupState: NearbyLookupState.NotFound } or
+					{ LookupState: NearbyLookupState.Error, LodestoneId: null };
 				if (wasHidden && viewModel.KnownCharacter?.LookupState != unresolved.LookupState)
 				{
 					Interlocked.Increment(ref this.resolvedHiddenCount);
@@ -564,7 +565,10 @@ public sealed class GroupSearchService(
 
 		lodestoneCache.SaveResolvedIds(
 			resolvedEntries, DateTime.UtcNow, freeCompanyKnown: kind != SocialGroupKind.PvpTeam);
-		this.ApplyStoredProfiles(profileMembers);
+		if (fromSearchTab)
+		{
+			this.ApplyStoredProfiles(profileMembers);
+		}
 
 		freeCompanies.RecordTags(tagSightings.ToArray());
 
