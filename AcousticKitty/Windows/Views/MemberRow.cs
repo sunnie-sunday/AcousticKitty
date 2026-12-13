@@ -17,7 +17,7 @@ namespace AcousticKitty.Windows.Views;
 internal sealed record CharacterRowData(
 	string Id,
 	bool IsPinned,
-	string? AvatarUrl,
+	AvatarRequest? Avatar,
 	string PrimaryLine,
 	string? BadgeLine,
 	bool IsBusy,
@@ -27,8 +27,10 @@ internal sealed record CharacterRowData(
 	DateTime? CharacterDataAsOfUtc,
 	IReadOnlyList<NameHistoryEntry>? NameHistory = null,
 	DateTime? ProfileParsedAtUtc = null,
-	bool ShowsOverride = false,
-	bool IsConflicted = false);
+	bool ShowsBadge = true,
+	bool ShowsBackground = true,
+	bool IsConflicted = false,
+	NearbyLookupState? LookupState = null);
 
 internal static class MemberRow
 {
@@ -38,9 +40,10 @@ internal static class MemberRow
 		var rowStart = ImGui.GetCursorScreenPos();
 		var rowWidth = ImGui.GetContentRegionAvail().X;
 
-		var background = row.IsConflicted ? ImGuiColors.InfoBackground
-			: row.IsPinned ? ImGuiColors.ErrorBackground
-			: (Vector4?)null;
+		var status = StatusBadge.Resolve(
+			row.IsConflicted, row.IsPinned, row.LookupState,
+			isMatched: row.CharacterData != null && row.Profile != null);
+		var background = row.ShowsBackground ? StatusBadge.Background(status) : null;
 
 		if (background != null)
 		{
@@ -48,13 +51,12 @@ internal static class MemberRow
 			drawList.ChannelsSetCurrent(1);
 		}
 
-		if (!row.ShowsOverride)
+		if (row.ShowsBadge)
 		{
-			StatusBadge.DrawOverlay(
-				row.Id, row.IsConflicted, row.IsPinned, rowStart, rowWidth);
+			StatusBadge.DrawOverlay(row.Id, status, rowStart, rowWidth);
 		}
 
-		ProfileView.DrawAvatar(plugin, row.AvatarUrl, 64f);
+		ProfileView.DrawAvatar(plugin, row.Avatar, 64f);
 
 		ImGui.SameLine();
 		ImGui.BeginGroup();

@@ -247,15 +247,18 @@ public sealed partial class NearbyCharactersService
 		var contentIds = imported.Select(item => item.Data.ContentId).ToArray();
 		this.characterDirectory.PrioritizeForLookup(contentIds, importUtc);
 
-		var nameHistories = this.characterDirectory.GetNameHistories(contentIds);
-		var importedViewModels = new List<NearbyMemberViewModel>(imported.Count);
-		foreach (var contentId in contentIds.Distinct())
+		var importedKnown = contentIds
+			.Distinct()
+			.Select(contentId => this.characterDirectory.TryGetByContentId(contentId))
+			.OfType<KnownCharacter>()
+			.ToArray();
+		var history = NameHistoryLookup.Load(
+			this.characterDirectory, this.lodestoneCache, this.dataManager, importedKnown,
+			importedKnown.Select(known => known.LodestoneId).OfType<ulong>());
+		var importedViewModels = new List<NearbyMemberViewModel>(importedKnown.Length);
+		foreach (var known in importedKnown)
 		{
-			if (this.characterDirectory.TryGetByContentId(contentId) is { } known)
-			{
-				importedViewModels.Add(
-					this.BuildViewModel(known, nameHistories.GetValueOrDefault(contentId)));
-			}
+			importedViewModels.Add(this.BuildViewModel(known, history));
 		}
 
 		var importedIds = new HashSet<ulong>(contentIds);
@@ -267,7 +270,7 @@ public sealed partial class NearbyCharactersService
 		this.lastQueueRebuildUtc = DateTime.MinValue;
 		this.RebuildQueueSnapshot();
 
-		if (this.configuration.NearbySearchMode == NearbySearchMode.Auto)
+		if (this.configuration.NearbySearchMode == QueueMode.Auto)
 		{
 			this.RunSearchOnce();
 		}

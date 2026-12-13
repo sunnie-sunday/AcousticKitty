@@ -46,11 +46,15 @@ public sealed class DatabaseOverviewService
 		this.matchedTier = new DirectoryTier(
 			[
 				NearbyLookupState.Found, NearbyLookupState.AccessRestricted,
-				NearbyLookupState.Deleted,
+				NearbyLookupState.Deleted, NearbyLookupState.Transferred, NearbyLookupState.Error,
 			],
-			RequiresLodestoneId: true, pinnedContentIds, this.pinnedLodestoneIds);
+			HasLodestoneId: true, pinnedContentIds, this.pinnedLodestoneIds);
 		this.hiddenTier = new DirectoryTier(
-			[NearbyLookupState.NotFound], RequiresLodestoneId: false, pinnedContentIds,
+			[
+				NearbyLookupState.NotFound, NearbyLookupState.Error,
+				NearbyLookupState.ConflictHold,
+			],
+			HasLodestoneId: false, pinnedContentIds,
 			this.pinnedLodestoneIds);
 		this.Pinned = new DatabasePageSource("Stalkers", this.LoadPinned, log);
 		this.Matched = new DatabasePageSource(
@@ -210,7 +214,7 @@ public sealed class DatabaseOverviewService
 					known?.Data.Name ?? profile.Name,
 					known?.Data.HomeWorldId ?? profile.HomeWorldId, true,
 					new Lazy<LodestoneProfile>(() => profile), profileParsedAtUtc, known,
-					profile.AvatarUrlHash, history(known, pin.LodestoneId, profile),
+					profile.AvatarUrlHash, history.For(known, pin.LodestoneId, profile),
 					isConflicted: known is { LookupState: NearbyLookupState.Transferred });
 			}).ToArray();
 	}
@@ -233,7 +237,7 @@ public sealed class DatabaseOverviewService
 					known.Data.Name, known.Data.HomeWorldId, false,
 					profile != null ? new Lazy<LodestoneProfile>(() => profile) : null,
 					stored?.ResolvedAtUtc, known, stored?.AvatarUrlHash,
-					history(known, known.LodestoneId, profile));
+					history.For(known, known.LodestoneId, profile));
 			}).ToArray();
 	}
 
@@ -257,7 +261,7 @@ public sealed class DatabaseOverviewService
 				known.Data.HomeWorldId, false, null, null, known,
 				avatarByName.GetValueOrDefault(
 					(known.Data.Name.ToUpperInvariant(), known.Data.HomeWorldId)),
-				history(known, null, null)))
+				history.For(known, null, null)))
 			.ToArray();
 	}
 
@@ -274,52 +278,15 @@ public sealed class DatabaseOverviewService
 					DatabaseOverviewService.RowKey(null, stored.LodestoneId), stored.Name,
 					stored.HomeWorldId, false, new Lazy<LodestoneProfile>(() => profile),
 					stored.ResolvedAtUtc, null, stored.AvatarUrlHash,
-					history(null, stored.LodestoneId, profile));
+					history.For(null, stored.LodestoneId, profile));
 			})
 			.ToArray();
 	}
 
-	private Func<KnownCharacter?, ulong?, LodestoneProfile?, IReadOnlyList<NameHistoryEntry>?>
-		HistoryLookup(IEnumerable<KnownCharacter> known, IEnumerable<ulong> lodestoneIds)
-	{
-		var inGame = this.characterDirectory.GetNameHistories(
-			known.Select(character => character.Data.ContentId));
-		var oldNames = this.lodestoneCache.GetOldNames(lodestoneIds.Distinct().ToArray())
-			.ToLookup(name => name.LodestoneId);
-		return (character, lodestoneId, profile) =>
-		{
-			var entries = (character != null
-					? inGame.GetValueOrDefault(character.Data.ContentId)
-					: null)
-				?? Array.Empty<NameHistoryEntry>();
-			var shown = new List<(string Name, string World)>();
-			if (character != null)
-			{
-				shown.Add((character.Data.Name, this.WorldName(character.Data.HomeWorldId)));
-			}
-
-			if (profile != null)
-			{
-				shown.Add((profile.Name, this.WorldName(profile.HomeWorldId)));
-			}
-
-			var lodestone =
-				(lodestoneId is { } id ? oldNames[id] : Enumerable.Empty<OldLodestoneName>())
-				.Select(name => new NameHistoryEntry(
-					name.Name, this.WorldName(name.HomeWorldId), name.SeenUntilUtc))
-				.Where(name =>
-					!shown.Any(pair =>
-						DatabaseOverviewService.SameName(pair.Name, pair.World, name)) &&
-					!entries.Any(entry =>
-						DatabaseOverviewService.SameName(entry.Name, entry.HomeWorldName, name)))
-				.ToArray();
-			return entries.Count + lodestone.Length == 0
-				? null
-				: entries.Concat(lodestone)
-					.OrderByDescending(entry => entry.SeenUntilUtc)
-					.ToArray();
-		};
-	}
+	private NameHistoryLookup HistoryLookup(
+		IEnumerable<KnownCharacter> known, IEnumerable<ulong> lodestoneIds) =>
+		NameHistoryLookup.Load(
+			this.characterDirectory, this.lodestoneCache, this.dataManager, known, lodestoneIds);
 
 	private DatabaseEntryViewModel Entry(
 		string rowKey,
@@ -336,11 +303,7 @@ public sealed class DatabaseOverviewService
 			rowKey, name, this.WorldName(homeWorldId), isPinned, profile, profileParsedAtUtc,
 			known?.Data, known?.LastSeenUtc, avatarUrlHash,
 			GameDataResolver.ResolveDataCenterName(this.dataManager, homeWorldId), history,
-			isConflicted);
-
-	private static bool SameName(string name, string world, NameHistoryEntry entry) =>
-		string.Equals(name, entry.Name, StringComparison.OrdinalIgnoreCase) &&
-		string.Equals(world, entry.HomeWorldName, StringComparison.OrdinalIgnoreCase);
+			isConflicted, known?.LookupState, known?.DueAtUtc);
 
 	private string WorldName(uint homeWorldId) =>
 		GameDataResolver.ResolveWorldName(this.dataManager, homeWorldId);
@@ -349,7 +312,7 @@ public sealed class DatabaseOverviewService
 		known != null ? $"c{known.Data.ContentId}" : $"l{lodestoneId}";
 
 	private static LodestoneProfile BuildReportProfile(PinnedCharacter pin) =>
-		LodestoneProfile.BuildPartial(
-			pin.LodestoneId, pin.Name, pin.HomeWorldId, pin.AvatarUrlHash, pin.FreeCompanyId,
-			pin.FreeCompanyName, isPrivate: false);
+		new(
+			pin.LodestoneId, pin.Name, pin.HomeWorldId, pin.AvatarUrlHash,
+			isPartiallyPrivate: false, pin.FreeCompanyId, pin.FreeCompanyName);
 }

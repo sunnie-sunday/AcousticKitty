@@ -112,6 +112,42 @@ public static class GameDataResolver
 		}
 	}
 
+	private static Dictionary<string, uint>? regionNameToIdCache;
+	private static readonly object RegionNameToIdGate = new();
+
+	public static uint? TryResolveRegionId(IDataManager dataManager, string regionName)
+	{
+		lock (RegionNameToIdGate)
+		{
+			regionNameToIdCache ??= dataManager.GetExcelSheet<WorldRegionGroup>(ClientLanguage.English)
+				.Where(region => !string.IsNullOrEmpty(region.Name.ToString()))
+				.GroupBy(region => region.Name.ToString())
+				.ToDictionary(group => group.Key, group => group.First().RowId);
+
+			return regionNameToIdCache.TryGetValue(regionName, out var id) ? id : null;
+		}
+	}
+
+	private static readonly Dictionary<uint, string> RegionIdToNameCache = new();
+	private static readonly object RegionIdToNameGate = new();
+
+	public static string ResolveRegionName(IDataManager dataManager, uint regionId)
+	{
+		lock (RegionIdToNameGate)
+		{
+			if (RegionIdToNameCache.TryGetValue(regionId, out var cached))
+			{
+				return cached;
+			}
+
+			var name = dataManager.GetExcelSheet<WorldRegionGroup>(ClientLanguage.English)
+				.GetRowOrDefault(regionId)?.Name.ToString()
+				?? $"Region #{regionId}";
+			RegionIdToNameCache[regionId] = name;
+			return name;
+		}
+	}
+
 	private static readonly Dictionary<uint, string> JobIdToAbbreviationCache = new();
 	private static readonly object JobIdToAbbreviationGate = new();
 
@@ -222,7 +258,21 @@ public static class GameDataResolver
 			.ToArray();
 	}
 
-	public static IReadOnlyList<string> GetAllDataCenterNames(IDataManager dataManager)
+	public static IReadOnlyList<string> GetAllDataCenterNames(IDataManager dataManager) =>
+		GameDataResolver.PublicDataCenters(dataManager)
+			.Select(dataCenter => dataCenter.Name.ToString())
+			.OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+			.ToArray();
+
+	public static IReadOnlyList<string> GetAllRegionNames(IDataManager dataManager) =>
+		GameDataResolver.PublicDataCenters(dataManager)
+			.Select(dataCenter => dataCenter.Region.RowId)
+			.Distinct()
+			.Select(regionId => GameDataResolver.ResolveRegionName(dataManager, regionId))
+			.OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+			.ToArray();
+
+	private static IEnumerable<WorldDCGroupType> PublicDataCenters(IDataManager dataManager)
 	{
 		var dataCentersWithPublicWorlds = dataManager.GetExcelSheet<World>(ClientLanguage.English)
 			.Where(world => world.IsPublic)
@@ -231,9 +281,6 @@ public static class GameDataResolver
 
 		return dataManager.GetExcelSheet<WorldDCGroupType>(ClientLanguage.English)
 			.Where(dataCenter =>
-				!dataCenter.IsCloud && dataCentersWithPublicWorlds.Contains(dataCenter.RowId))
-			.Select(dataCenter => dataCenter.Name.ToString())
-			.OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
-			.ToArray();
+				!dataCenter.IsCloud && dataCentersWithPublicWorlds.Contains(dataCenter.RowId));
 	}
 }

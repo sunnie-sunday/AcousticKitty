@@ -20,6 +20,14 @@ public sealed class StoreLock
 		}
 	}
 
+	public T Write<T>(Func<T> body, T whenClosed)
+	{
+		lock (this.gate)
+		{
+			return this.closed ? whenClosed : body();
+		}
+	}
+
 	public void Write(Action body)
 	{
 		lock (this.gate)

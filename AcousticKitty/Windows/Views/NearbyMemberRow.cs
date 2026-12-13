@@ -33,7 +33,7 @@ internal static class NearbyMemberRow
 		{
 			NearbyLookupState.NotFound =>
 				"This character is hidden from search results.",
-			NearbyLookupState.AccessRestricted =>
+			NearbyLookupState.AccessRestricted when member.Profile == null =>
 				"This character's profile is private.",
 			NearbyLookupState.Deleted =>
 				"This character's profile was deleted.",
@@ -51,7 +51,8 @@ internal static class NearbyMemberRow
 			new CharacterRowData(
 				data.ContentId.ToString(),
 				member.IsPinned,
-				ProfileView.ResolveAvatarUrl(member.Profile, member.AvatarUrlHash, member.WorldName),
+				ProfileView.ResolveAvatar(
+					member.Profile, data.Name, member.AvatarUrlHash, member.WorldName),
 				primaryLine,
 				badge,
 				IsBusy: member.IsSearching,
@@ -61,8 +62,9 @@ internal static class NearbyMemberRow
 				member.KnownCharacter.LastSeenUtc,
 				member.NameHistory,
 				member.ProfileParsedAtUtc,
-				showsOverride,
-				IsConflicted: member.IsConflicted));
+				ShowsBadge: !showsOverride,
+				IsConflicted: member.IsConflicted,
+				LookupState: member.KnownCharacter.LookupState));
 
 		var rowEndY = ImGui.GetCursorPosY();
 

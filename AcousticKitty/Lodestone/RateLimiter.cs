@@ -10,12 +10,13 @@ using System.Threading.Tasks;
 
 namespace AcousticKitty.Lodestone;
 
-public sealed class RateLimiter(TimeSpan interval)
+public sealed class RateLimiter(TimeSpan interval, int burst = 1)
 {
 	private readonly object gate = new();
 	private readonly Queue<TaskCompletionSource> highPriorityQueue = new();
 	private readonly Queue<TaskCompletionSource> lowPriorityQueue = new();
-	private DateTime lastCompletedUtc = DateTime.MinValue;
+	private DateTime windowStartUtc = DateTime.MinValue;
+	private int releasedInWindow;
 	private bool pumping;
 
 	public TimeSpan Interval { get; } = interval;
@@ -53,15 +54,20 @@ public sealed class RateLimiter(TimeSpan interval)
 				}
 			}
 
-			var remaining = this.Interval - (DateTime.UtcNow - this.lastCompletedUtc);
-			if (remaining > TimeSpan.Zero)
+			var remaining = this.Interval - (DateTime.UtcNow - this.windowStartUtc);
+			if (remaining <= TimeSpan.Zero)
+			{
+				this.releasedInWindow = 0;
+			}
+			else if (this.releasedInWindow >= burst)
 			{
 				await Task.Delay(remaining).ConfigureAwait(false);
+				this.releasedInWindow = 0;
 			}
 
-			if (next.TrySetResult())
+			if (next.TrySetResult() && this.releasedInWindow++ == 0)
 			{
-				this.lastCompletedUtc = DateTime.UtcNow;
+				this.windowStartUtc = DateTime.UtcNow;
 			}
 		}
 	}
@@ -89,6 +95,21 @@ internal sealed class RequestPause
 	private readonly object gate = new();
 	private DateTime pausedUntilUtc = DateTime.MinValue;
 	private TimeSpan nextBackoff = InitialBackoff;
+	private LodestonePauseReason reason;
+
+	public LodestonePause? Current
+	{
+		get
+		{
+			lock (this.gate)
+			{
+				var remaining = this.pausedUntilUtc - DateTime.UtcNow;
+				return remaining > TimeSpan.Zero
+					? new LodestonePause(this.reason, remaining)
+					: null;
+			}
+		}
+	}
 
 	public TimeSpan Remaining
 	{
@@ -129,6 +150,12 @@ internal sealed class RequestPause
 			}
 
 			this.pausedUntilUtc = now + delay;
+			this.reason = ex switch
+			{
+				LodestoneMaintenanceException => LodestonePauseReason.Maintenance,
+				LodestoneThrottledException => LodestonePauseReason.Throttled,
+				_ => LodestonePauseReason.Unreachable,
+			};
 			return delay;
 		}
 	}

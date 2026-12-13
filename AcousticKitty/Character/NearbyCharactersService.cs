@@ -43,6 +43,8 @@ public sealed partial class NearbyCharactersService : IDisposable
 	private readonly GroupSearchService groupSearch;
 	private readonly FreeCompanyStore freeCompanies;
 	private readonly ProfileRefresh profileRefresh;
+	private readonly MemberProfileQueue memberProfiles;
+	private readonly RosterQueue rosterQueue;
 	private readonly IPluginLog log;
 	private readonly CancellationTokenSource disposalCts = new();
 
@@ -78,6 +80,8 @@ public sealed partial class NearbyCharactersService : IDisposable
 		GroupSearchService groupSearch,
 		FreeCompanyStore freeCompanies,
 		ProfileRefresh profileRefresh,
+		MemberProfileQueue memberProfiles,
+		RosterQueue rosterQueue,
 		IPluginLog log)
 	{
 		this.playerState = playerState;
@@ -95,6 +99,8 @@ public sealed partial class NearbyCharactersService : IDisposable
 		this.groupSearch = groupSearch;
 		this.freeCompanies = freeCompanies;
 		this.profileRefresh = profileRefresh;
+		this.memberProfiles = memberProfiles;
+		this.rosterQueue = rosterQueue;
 		this.log = log;
 
 		this.clientState.Logout += this.OnLogout;
@@ -144,7 +150,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 				this.lastQueueRebuildUtc = DateTime.MinValue;
 				this.RebuildQueueSnapshot();
 
-				if (this.configuration.NearbySearchMode == NearbySearchMode.Auto)
+				if (this.configuration.NearbySearchMode == QueueMode.Auto)
 				{
 					this.RunSearchOnce();
 				}
@@ -161,7 +167,6 @@ public sealed partial class NearbyCharactersService : IDisposable
 		this.framework.Update -= this.OnFrameworkUpdate;
 		this.clientState.Logout -= this.OnLogout;
 		this.disposalCts.Cancel();
-		this.disposalCts.Dispose();
 	}
 
 	#endregion
@@ -254,22 +259,23 @@ public sealed partial class NearbyCharactersService : IDisposable
 
 		this.characterDirectory.PromoteMatureConflictHolds(scanUtc);
 
-		var nameHistories =
-			this.characterDirectory.GetNameHistories(snapshots.Select(data => data.ContentId));
-		var liveList = new List<NearbyMemberViewModel>(snapshots.Count);
-		foreach (var data in snapshots)
+		var nearbyKnown = snapshots
+			.Select(data => this.characterDirectory.TryGetByContentId(data.ContentId))
+			.OfType<KnownCharacter>()
+			.ToArray();
+		var history = NameHistoryLookup.Load(
+			this.characterDirectory, this.lodestoneCache, this.dataManager, nearbyKnown,
+			nearbyKnown.Select(known => known.LodestoneId).OfType<ulong>());
+		var liveList = new List<NearbyMemberViewModel>(nearbyKnown.Length);
+		foreach (var known in nearbyKnown)
 		{
-			if (this.characterDirectory.TryGetByContentId(data.ContentId) is { } known)
-			{
-				liveList.Add(this.BuildViewModel(
-					known, nameHistories.GetValueOrDefault(data.ContentId)));
-			}
+			liveList.Add(this.BuildViewModel(known, history));
 		}
 
 		this.currentlyNearby = liveList;
 		this.RebuildQueueSnapshot();
 
-		if (this.configuration.NearbySearchMode == NearbySearchMode.Auto)
+		if (this.configuration.NearbySearchMode == QueueMode.Auto)
 		{
 			this.RunSearchOnce();
 		}
@@ -417,8 +423,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 			known, false, null, null, isSearching, worldName, string.Empty);
 	}
 
-	private NearbyMemberViewModel BuildViewModel(
-		KnownCharacter known, IReadOnlyList<NameHistoryEntry>? nameHistory)
+	private NearbyMemberViewModel BuildViewModel(KnownCharacter known, NameHistoryLookup history)
 	{
 		var isPinned = this.echoList.IsPinned(known.Data.ContentId, known.LodestoneId);
 		var entry = known.LodestoneId is { } lodestoneId
@@ -435,7 +440,8 @@ public sealed partial class NearbyCharactersService : IDisposable
 		var isSearching = known.Data.ContentId == this.activeContentIdOrZero;
 		return new NearbyMemberViewModel(
 			known, isPinned, profile, avatarUrlHash, isSearching, worldName, dataCenterName,
-			profileParsedAtUtc, known.LookupState == NearbyLookupState.ConflictHold, nameHistory);
+			profileParsedAtUtc, known.LookupState == NearbyLookupState.ConflictHold,
+			history.For(known, known.LodestoneId, profile));
 	}
 
 	private async Task DrainQueueAsync()
@@ -449,6 +455,13 @@ public sealed partial class NearbyCharactersService : IDisposable
 
 				if (await this.profileRefresh
 					.TryRefreshNextAsync(this.drainStopCts.Token)
+					.ConfigureAwait(false))
+				{
+					continue;
+				}
+
+				if (await this.memberProfiles
+					.TryFetchNextAsync(this.drainStopCts.Token)
 					.ConfigureAwait(false))
 				{
 					continue;
@@ -606,7 +619,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 				this.lodestoneCache.TryGetById(lodestoneId.Value) is { } stored)
 			{
 				_ = this.DiscoverPinnedWorldHistoryAsync(
-					contentId, stored.AvatarUrlHash,
+					contentId, stored.Name, stored.AvatarUrlHash,
 					GameDataResolver.ResolveWorldName(this.dataManager, stored.HomeWorldId));
 			}
 		}
@@ -731,12 +744,13 @@ public sealed partial class NearbyCharactersService : IDisposable
 	}
 
 	private async Task DiscoverPinnedWorldHistoryAsync(
-		ulong contentId, string? avatarUrlHash, string worldName)
+		ulong contentId, string name, string? avatarUrlHash, string worldName)
 	{
 		try
 		{
 			await this.avatarWorldHistory
-				.DiscoverWorldHistoryAsync(contentId, avatarUrlHash, worldName, this.disposalCts.Token)
+				.DiscoverWorldHistoryAsync(
+					contentId, name, avatarUrlHash, worldName, this.disposalCts.Token)
 				.ConfigureAwait(false);
 		}
 		catch (OperationCanceledException)
@@ -755,7 +769,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 		if (FreeCompanyTagSighting.From(known, freeCompanyId, this.dataManager) is { } sighting &&
 			this.freeCompanies.RecordTags([sighting])[0])
 		{
-			this.groupSearch.ForceResolveForHiddenWithTag(known, freeCompanyId, freeCompanyName);
+			this.rosterQueue.ForceResolveForHiddenWithTag(known, freeCompanyId, freeCompanyName);
 		}
 	}
 
@@ -764,7 +778,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 		if (this.lodestoneCache.TryGetById(lodestoneId) is
 			{ FreeCompanyId: { } freeCompanyId, FreeCompanyName: { } freeCompanyName })
 		{
-			_ = this.groupSearch.ForceResolveFreeCompanyRosterAsync(freeCompanyId, freeCompanyName);
+			_ = this.rosterQueue.ForceResolveFreeCompanyRosterAsync(freeCompanyId, freeCompanyName);
 		}
 	}
 
@@ -780,7 +794,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 		foreach (var (freeCompanyId, freeCompanyName) in this.freeCompanies.GetFreeCompanies(
 			known.Data.FreeCompanyTag, known.Data.HomeWorldId))
 		{
-			_ = this.groupSearch.ForceResolveFreeCompanyRosterAsync(freeCompanyId, freeCompanyName);
+			_ = this.rosterQueue.ForceResolveFreeCompanyRosterAsync(freeCompanyId, freeCompanyName);
 		}
 	}
 

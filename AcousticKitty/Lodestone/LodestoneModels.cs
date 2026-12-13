@@ -5,23 +5,39 @@
 
 using System;
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
+using AcousticKitty.Common;
 
 namespace AcousticKitty.Lodestone;
 
-public sealed record LodestoneProfile(
-	ulong LodestoneId,
-	string Name,
-	uint HomeWorldId,
-	string? AvatarUrlHash,
-	bool IsPartiallyPrivate,
-	ulong? FreeCompanyId,
-	string? FreeCompanyName)
+public sealed record LodestoneProfile
 {
-	public static LodestoneProfile BuildPartial(
+	public LodestoneProfile(
 		ulong lodestoneId, string name, uint homeWorldId, string? avatarUrlHash,
-		ulong? freeCompanyId, string? freeCompanyName, bool isPrivate) =>
-		new(lodestoneId, name, homeWorldId, avatarUrlHash, IsPartiallyPrivate: isPrivate,
-			freeCompanyId, freeCompanyName);
+		bool isPartiallyPrivate, ulong? freeCompanyId, string? freeCompanyName)
+	{
+		var freeCompanyOnOwnWorld = freeCompanyId is not { } id ||
+			FreeCompanyIds.HomeWorldId(id) == homeWorldId;
+		this.LodestoneId = lodestoneId;
+		this.Name = name;
+		this.HomeWorldId = homeWorldId;
+		this.AvatarUrlHash = avatarUrlHash;
+		this.IsPartiallyPrivate = isPartiallyPrivate;
+		this.FreeCompanyId = freeCompanyOnOwnWorld ? freeCompanyId : null;
+		this.FreeCompanyName = freeCompanyOnOwnWorld ? freeCompanyName : null;
+		this.IsFreeCompanyKnown = !isPartiallyPrivate && freeCompanyOnOwnWorld;
+	}
+
+	public ulong LodestoneId { get; }
+	public string Name { get; }
+	public uint HomeWorldId { get; }
+	public string? AvatarUrlHash { get; }
+	public bool IsPartiallyPrivate { get; }
+	public ulong? FreeCompanyId { get; }
+	public string? FreeCompanyName { get; }
+
+	[JsonIgnore]
+	public bool IsFreeCompanyKnown { get; }
 }
 
 public enum SocialGroupKind
@@ -42,6 +58,9 @@ public static class SocialGroupKindExtensions
 		SocialGroupKind.PvpTeam => "PvP Team",
 		_ => kind.ToString(),
 	};
+
+	public static bool BelongsToRegion(this SocialGroupKind kind) =>
+		kind is SocialGroupKind.CrossWorldLinkshell or SocialGroupKind.PvpTeam;
 }
 
 public enum GroupSearchMode
@@ -51,10 +70,18 @@ public enum GroupSearchMode
 }
 
 public sealed record GroupSearchResult(
-	string Id, string Name, uint? WorldId, uint DataCenterId, IReadOnlyList<string> IconUrls);
+	string Id,
+	string Name,
+	uint? WorldId,
+	uint? DataCenterId,
+	uint? RegionId,
+	IReadOnlyList<string> IconUrls);
+
+public sealed record GroupSearchPage(
+	IReadOnlyList<GroupSearchResult> Results, int Page, int PageCount, int Total);
 
 public sealed record GroupRoster(
-	string? FreeCompanyName,
+	GroupSearchResult? Header,
 	IReadOnlyList<MemberListEntry> Members,
 	int PageCount,
 	bool IsComplete);
@@ -72,9 +99,9 @@ public sealed record ResolvedCharacterEntry(
 	string? FreeCompanyName)
 {
 	public LodestoneProfile ToProfile(bool isPrivate) =>
-		LodestoneProfile.BuildPartial(
-			this.LodestoneId, this.Name, this.HomeWorldId, this.AvatarUrlHash, this.FreeCompanyId,
-			this.FreeCompanyName, isPrivate);
+		new(
+			this.LodestoneId, this.Name, this.HomeWorldId, this.AvatarUrlHash, isPrivate,
+			this.FreeCompanyId, this.FreeCompanyName);
 }
 
 public sealed record PinnedProfileSnapshot(LodestoneProfile Profile, DateTime? ParsedAtUtc);
@@ -109,3 +136,25 @@ public sealed class LodestoneMaintenanceException(TimeSpan? retryAfter)
 
 public sealed class LodestoneThrottledException(TimeSpan? retryAfter)
 	: LodestoneUnavailableException("The Lodestone is throttling requests.", retryAfter);
+
+public enum LodestonePauseReason
+{
+	Maintenance,
+	Throttled,
+	Unreachable,
+}
+
+public sealed record LodestonePause(LodestonePauseReason Reason, TimeSpan Remaining)
+{
+	public string Describe(string requests)
+	{
+		var reason = this.Reason switch
+		{
+			LodestonePauseReason.Maintenance => "maintenance",
+			LodestonePauseReason.Throttled => "throttled",
+			_ => "unreachable",
+		};
+		var seconds = (int)Math.Ceiling(this.Remaining.TotalSeconds);
+		return $"{requests} paused ({reason}), resuming in {seconds / 60}:{seconds % 60:00}.";
+	}
+}

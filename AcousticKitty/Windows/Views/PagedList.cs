@@ -27,7 +27,12 @@ internal static class PagedList
 
 		var totalPages = Math.Max(1, (filtered.Count + pageSize - 1) / pageSize);
 		page = Math.Clamp(page, 0, totalPages - 1);
-		var pageItems = filtered.Skip(page * pageSize).Take(pageSize).ToArray();
+		var start = page * pageSize;
+		var pageItems = new T[Math.Clamp(filtered.Count - start, 0, pageSize)];
+		for (var i = 0; i < pageItems.Length; i++)
+		{
+			pageItems[i] = filtered[start + i];
+		}
 		return (pageItems, filtered.Count, totalPages);
 	}
 

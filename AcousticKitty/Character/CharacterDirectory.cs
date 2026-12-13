@@ -101,6 +101,8 @@ public sealed partial class CharacterDirectory : IDisposable
 	public bool IsLodestoneIdHeldByOther(ulong lodestoneId, ulong contentId) =>
 		this.Read(() => this.FindOtherHolders(lodestoneId, contentId, limit: 1).Count > 0, true);
 
+	public event Action<IReadOnlyList<ulong>>? LodestoneIdsAssigned;
+
 	public bool ClaimLodestoneId(
 		ulong contentId,
 		ulong lodestoneId,
@@ -108,35 +110,32 @@ public sealed partial class CharacterDirectory : IDisposable
 		bool releaseOthers,
 		DateTime nowUtc,
 		DateTime? dueAtUtc = null,
-		bool clearOverride = true) =>
-		this.Read(
-			() =>
+		bool clearOverride = true)
+	{
+		var claimed = false;
+		this.WriteAssigning(assigned => this.connection.RunInTransaction(() =>
+		{
+			var others = this.FindOtherHolders(lodestoneId, contentId, limit: -1);
+			if (others.Count > 0 && !releaseOthers)
 			{
-				var claimed = false;
-				this.connection.RunInTransaction(() =>
-				{
-					var others = this.FindOtherHolders(lodestoneId, contentId, limit: -1);
-					if (others.Count > 0 && !releaseOthers)
-					{
-						this.SetLookupResultRow(
-							contentId, null, NearbyLookupState.ConflictHold, null, true,
-							nowUtc + CharacterDirectory.ReuseHoldDuration);
-						return;
-					}
+				this.SetLookupResultRow(
+					assigned, contentId, null, NearbyLookupState.ConflictHold, null, true,
+					nowUtc + CharacterDirectory.ReuseHoldDuration);
+				return;
+			}
 
-					foreach (var other in others)
-					{
-						this.SetLookupResultRow(
-							other, null, NearbyLookupState.Pending, null, false, nowUtc);
-					}
+			foreach (var other in others)
+			{
+				this.SetLookupResultRow(
+					assigned, other, null, NearbyLookupState.Pending, null, false, nowUtc);
+			}
 
-					this.SetLookupResultRow(
-						contentId, lodestoneId, state, null, clearOverride, dueAtUtc);
-					claimed = true;
-				});
-				return claimed;
-			},
-			false);
+			this.SetLookupResultRow(
+				assigned, contentId, lodestoneId, state, null, clearOverride, dueAtUtc);
+			claimed = true;
+		}));
+		return claimed;
+	}
 
 	public DirectoryPages Pages { get; }
 
@@ -208,8 +207,8 @@ public sealed partial class CharacterDirectory : IDisposable
 	public void SetLookupResult(
 		ulong contentId, ulong? lodestoneId, NearbyLookupState state, string? errorMessage,
 		bool clearOverride = true, DateTime? dueAtUtc = null) =>
-		this.Write(() => this.SetLookupResultRow(
-			contentId, lodestoneId, state, errorMessage, clearOverride, dueAtUtc));
+		this.WriteAssigning(assigned => this.SetLookupResultRow(
+			assigned, contentId, lodestoneId, state, errorMessage, clearOverride, dueAtUtc));
 
 	public void QueueOverride(ulong contentId, ulong lodestoneId, DateTime dueAtUtc) =>
 		this.Write(() =>
@@ -292,6 +291,18 @@ public sealed partial class CharacterDirectory : IDisposable
 		ulong contentId, string name, string homeWorldName, DateTime seenUntilUtc) =>
 		this.nameHistory.RecordPastName(contentId, name, homeWorldName, seenUntilUtc);
 
+	public IReadOnlyList<(ulong LodestoneId, string HomeWorldName)> GetNamedHistoryWorlds() =>
+		this.nameHistory.GetNamedWorldsByLodestoneId(null);
+
+	public IReadOnlyList<(ulong LodestoneId, string HomeWorldName)> GetNamedHistoryWorlds(
+		IReadOnlyCollection<ulong> lodestoneIds) =>
+		lodestoneIds
+			.Select(id => (long)id)
+			.Distinct()
+			.Chunk(BulkQueryBatchSize)
+			.SelectMany(chunk => this.nameHistory.GetNamedWorldsByLodestoneId(chunk))
+			.ToArray();
+
 	public IReadOnlyList<string> GetHistoryWorldNames(ulong contentId) =>
 		this.nameHistory.GetHistoryWorldNames(contentId);
 
@@ -316,6 +327,16 @@ public sealed partial class CharacterDirectory : IDisposable
 
 	private void Write(Action body) => this.storeLock.Write(body);
 
+	private void WriteAssigning(Action<List<ulong>> body)
+	{
+		var assigned = new List<ulong>();
+		this.Write(() => body(assigned));
+		if (assigned.Count > 0)
+		{
+			this.LodestoneIdsAssigned?.Invoke(assigned);
+		}
+	}
+
 	private KnownCharacter? QueryFirst(string sql, params object[] args) =>
 		this.connection
 			.Query<KnownCharacterRow>(sql, args)
@@ -339,8 +360,8 @@ public sealed partial class CharacterDirectory : IDisposable
 			.ToArray();
 
 	private void SetLookupResultRow(
-		ulong contentId, ulong? lodestoneId, NearbyLookupState state, string? errorMessage,
-		bool clearOverride, DateTime? dueAtUtc)
+		List<ulong> assigned, ulong contentId, ulong? lodestoneId, NearbyLookupState state,
+		string? errorMessage, bool clearOverride, DateTime? dueAtUtc)
 	{
 		var row = this.connection.Find<KnownCharacterRow>((long)contentId);
 		if (row == null)
@@ -350,6 +371,11 @@ public sealed partial class CharacterDirectory : IDisposable
 
 		var isRetriableFailure = state == NearbyLookupState.Pending && errorMessage != null;
 		row.ConsecutiveFailureCount = isRetriableFailure ? row.ConsecutiveFailureCount + 1 : 0;
+
+		if (lodestoneId is { } newId && row.LodestoneId != (long)newId)
+		{
+			assigned.Add(newId);
+		}
 
 		row.LodestoneId = lodestoneId.HasValue ? (long)lodestoneId.Value : null;
 		var newState = isRetriableFailure &&
@@ -527,7 +553,7 @@ public sealed partial class CharacterDirectory : IDisposable
 
 public sealed record DirectoryTier(
 	IReadOnlyList<NearbyLookupState> States,
-	bool RequiresLodestoneId,
+	bool HasLodestoneId,
 	IReadOnlyCollection<ulong> ExcludedContentIds,
 	IReadOnlyCollection<ulong> ExcludedLodestoneIds);
 
@@ -539,21 +565,11 @@ public sealed class DirectoryPages(SQLiteConnection connection, StoreLock storeL
 		this.Read(
 			() =>
 			{
-				var states = DirectoryPages.StateList(tier);
-				var count = connection.ExecuteScalar<int>(
-					$"SELECT COUNT(*) FROM KnownCharacters WHERE LookupState IN ({states})");
-				var excluded = tier.ExcludedContentIds.Concat(tier.ExcludedLodestoneIds)
-					.Select(id => (object)(long)id)
-					.ToArray();
-				return excluded.Length == 0
-					? count
-					: count - connection.ExecuteScalar<int>(
-						"SELECT COUNT(*) FROM KnownCharacters WHERE (ContentId IN " +
-						$"({SqlText.Placeholders(tier.ExcludedContentIds.Count)}) " +
-						"OR LodestoneId IN " +
-						$"({SqlText.Placeholders(tier.ExcludedLodestoneIds.Count)})) " +
-						$"AND +LookupState IN ({states})",
-						excluded);
+				var (condition, args) = DirectoryPages.TierCondition(tier, filter: null);
+				return connection.ExecuteScalar<int>(
+					"SELECT COUNT(*) FROM KnownCharacters " +
+					$"WHERE LookupState IN ({DirectoryPages.StateList(tier)}){condition}",
+					args);
 			},
 			0);
 
@@ -610,10 +626,7 @@ public sealed class DirectoryPages(SQLiteConnection connection, StoreLock storeL
 	{
 		var sql = filter != null ? " AND " + NameFilter.EitherRange("") : string.Empty;
 		var args = new List<object>(filter != null ? NameFilter.EitherArgs(filter) : []);
-		if (tier.RequiresLodestoneId)
-		{
-			sql += " AND LodestoneId IS NOT NULL";
-		}
+		sql += tier.HasLodestoneId ? " AND LodestoneId IS NOT NULL" : " AND LodestoneId IS NULL";
 
 		if (tier.ExcludedContentIds.Count > 0)
 		{

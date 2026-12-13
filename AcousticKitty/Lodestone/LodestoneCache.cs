@@ -58,6 +58,7 @@ public sealed partial class LodestoneCache : IDisposable
 				"CREATE INDEX IF NOT EXISTS ResolvedCharacters_LastName " +
 				"ON ResolvedCharacters (substr(Name, instr(Name, ' ') + 1) COLLATE NOCASE)");
 			this.FreeCompanies = new FreeCompanyStore(this.connection, this.storeLock);
+			this.AvatarWorlds = new AvatarWorldStore(this.connection, this.storeLock);
 			DatabaseMaintenance.Start(this.connection, this.storeLock, 32, migrated, log);
 		}
 		catch
@@ -71,6 +72,9 @@ public sealed partial class LodestoneCache : IDisposable
 	}
 
 	public FreeCompanyStore FreeCompanies { get; }
+	public AvatarWorldStore AvatarWorlds { get; }
+
+	public event Action<IReadOnlyList<ulong>>? CharactersAdded;
 
 	public UnseenPages Unseen { get; }
 
@@ -89,6 +93,22 @@ public sealed partial class LodestoneCache : IDisposable
 				.Select(id => (ulong)id)
 				.ToArray(),
 			Array.Empty<ulong>());
+
+	public IReadOnlySet<ulong> GetProfileFetchedSince(
+		IEnumerable<ulong> lodestoneIds, DateTime sinceUtc) =>
+		lodestoneIds.Distinct().Chunk(BulkQueryBatchSize)
+			.SelectMany(chunk => this.Read(
+				() => this.connection
+					.QueryScalars<long>(
+						"SELECT LodestoneId FROM ResolvedCharacters WHERE ProfileFetchedAt >= ? " +
+						$"AND LodestoneId IN ({SqlText.Placeholders(chunk.Length)})",
+						chunk.Select(id => (object)(long)id)
+							.Prepend(UtcTimestamp.ToStored(sinceUtc))
+							.ToArray())
+					.Select(id => (ulong)id)
+					.ToArray(),
+				Array.Empty<ulong>()))
+			.ToHashSet();
 
 	public IReadOnlyList<ResolvedCharacterEntry> FindByNames(
 		IEnumerable<(string Name, uint HomeWorldId)> names) =>
@@ -114,9 +134,9 @@ public sealed partial class LodestoneCache : IDisposable
 		ulong? freeCompanyId,
 		string? freeCompanyName,
 		bool freeCompanyKnown) =>
-		this.Write(() => this.connection.RunInTransaction(() => this.Upsert(
-			lodestoneId, name, homeWorldId, resolvedAtUtc, avatarUrlHash, freeCompanyId,
-			freeCompanyName, freeCompanyKnown, profileFetchedAtUtc: null)));
+		this.WriteResolved(effects => this.Upsert(
+			effects, lodestoneId, name, homeWorldId, resolvedAtUtc, avatarUrlHash,
+			freeCompanyId, freeCompanyName, freeCompanyKnown, profileFetchedAtUtc: null));
 
 	public void SaveResolvedIds(IReadOnlyList<MemberListEntry> entries, DateTime resolvedAtUtc,
 		bool freeCompanyKnown)
@@ -126,23 +146,23 @@ public sealed partial class LodestoneCache : IDisposable
 			return;
 		}
 
-		this.Write(() => this.connection.RunInTransaction(() =>
+		this.WriteResolved(effects =>
 		{
 			foreach (var entry in entries)
 			{
 				this.Upsert(
-					entry.CharacterId, entry.Name, entry.HomeWorldId, resolvedAtUtc,
+					effects, entry.CharacterId, entry.Name, entry.HomeWorldId, resolvedAtUtc,
 					entry.AvatarUrlHash, entry.FreeCompanyId, entry.FreeCompanyName,
 					freeCompanyKnown, profileFetchedAtUtc: null);
 			}
-		}));
+		});
 	}
 
 	public void SaveCachedProfile(LodestoneProfile profile, DateTime fetchedAtUtc) =>
-		this.Write(() => this.connection.RunInTransaction(() => this.Upsert(
-			profile.LodestoneId, profile.Name, profile.HomeWorldId, fetchedAtUtc,
+		this.WriteResolved(effects => this.Upsert(
+			effects, profile.LodestoneId, profile.Name, profile.HomeWorldId, fetchedAtUtc,
 			profile.AvatarUrlHash, profile.FreeCompanyId, profile.FreeCompanyName,
-			freeCompanyKnown: !profile.IsPartiallyPrivate, profileFetchedAtUtc: fetchedAtUtc)));
+			freeCompanyKnown: profile.IsFreeCompanyKnown, profileFetchedAtUtc: fetchedAtUtc));
 
 	public IReadOnlyList<ResolvedCharacterEntry> GetResolvedForLodestoneIds(
 		IEnumerable<ulong> lodestoneIds) =>
@@ -163,6 +183,7 @@ public sealed partial class LodestoneCache : IDisposable
 		{
 			this.connection.Execute(
 				"DELETE FROM LodestoneNames WHERE LodestoneId = ?", (long)lodestoneId);
+			this.AvatarWorlds.Delete(lodestoneId);
 			this.resolvedCount -= this.connection.Execute(
 				"DELETE FROM ResolvedCharacters WHERE LodestoneId = ?", (long)lodestoneId);
 		}));
@@ -176,7 +197,7 @@ public sealed partial class LodestoneCache : IDisposable
 		}
 	}
 
-	public void SavePinnedProfileSnapshot(
+	private void SavePinnedProfileSnapshot(
 		ulong lodestoneId, LodestoneProfile profile, DateTime? parsedAtUtc)
 	{
 		if (profile.LodestoneId != lodestoneId)
@@ -240,6 +261,21 @@ public sealed partial class LodestoneCache : IDisposable
 
 	private void Write(Action body) => this.storeLock.Write(body);
 
+	private void WriteResolved(Action<UpsertEffects> upserts)
+	{
+		var effects = new UpsertEffects();
+		this.Write(() => this.connection.RunInTransaction(() => upserts(effects)));
+		if (effects.ProbeQueued)
+		{
+			this.AvatarWorlds.NotifyProbeQueued();
+		}
+
+		if (effects.Created.Count > 0)
+		{
+			this.CharactersAdded?.Invoke(effects.Created);
+		}
+	}
+
 	private void CountResolvedInBackground() =>
 		_ = Task.Run(() =>
 		{
@@ -255,6 +291,7 @@ public sealed partial class LodestoneCache : IDisposable
 		});
 
 	private void Upsert(
+		UpsertEffects effects,
 		ulong lodestoneId,
 		string name,
 		uint homeWorldId,
@@ -300,8 +337,7 @@ public sealed partial class LodestoneCache : IDisposable
 			row.FcN = null;
 		}
 
-		var hash = AvatarHashes.ToStored(avatarUrlHash);
-		if (hash != null || worldChanged)
+		if (AvatarHashes.ToStored(avatarUrlHash) is { } hash)
 		{
 			row.AvatarUrlHash = hash;
 		}
@@ -318,10 +354,17 @@ public sealed partial class LodestoneCache : IDisposable
 		{
 			this.connection.Insert(row);
 			this.resolvedCount++;
+			effects.Created.Add(lodestoneId);
 		}
 		else
 		{
 			this.connection.Update(row);
+		}
+
+		if (worldChanged && row.AvatarUrlHash != null &&
+			this.AvatarWorlds.QueueProbe(lodestoneId, DateTime.UtcNow))
+		{
+			effects.ProbeQueued = true;
 		}
 	}
 
@@ -366,6 +409,13 @@ public sealed partial class LodestoneCache : IDisposable
 	#endregion
 
 	#region Row Types
+
+	private sealed class UpsertEffects
+	{
+		public bool ProbeQueued { get; set; }
+
+		public List<ulong> Created { get; } = new();
+	}
 
 	[Table("ResolvedCharacters")]
 	private sealed class ResolvedCharacterRow

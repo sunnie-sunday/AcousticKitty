@@ -81,9 +81,30 @@ internal sealed partial class NameHistoryStore
 				.ToArray(),
 			Array.Empty<(ulong, NameHistoryEntry)>());
 
+	public IReadOnlyList<(ulong LodestoneId, string HomeWorldName)> GetNamedWorldsByLodestoneId(
+		IReadOnlyList<long>? lodestoneIds) =>
+		this.Read<IReadOnlyList<(ulong LodestoneId, string HomeWorldName)>>(
+			() => this.connection
+				.Query<LodestoneWorldRow>(
+					"SELECT DISTINCT k.LodestoneId, h.HomeWorldName FROM NameHistory h " +
+					"JOIN KnownCharacters k ON k.ContentId = h.ContentId " +
+					"WHERE h.Name <> '' AND " + (lodestoneIds == null
+						? "k.LodestoneId IS NOT NULL"
+						: $"k.LodestoneId IN ({SqlText.Placeholders(lodestoneIds.Count)})"),
+					lodestoneIds?.Select(id => (object)id).ToArray() ?? [])
+				.Select(row => ((ulong)row.LodestoneId, row.HomeWorldName))
+				.ToArray(),
+			Array.Empty<(ulong, string)>());
+
 	private T Read<T>(Func<T> body, T whenClosed) => this.storeLock.Read(body, whenClosed);
 
 	private void Write(Action body) => this.storeLock.Write(body);
+
+	private sealed class LodestoneWorldRow
+	{
+		public long LodestoneId { get; set; }
+		public string HomeWorldName { get; set; } = string.Empty;
+	}
 
 	[Table("NameHistory")]
 	private sealed class NameHistoryRow

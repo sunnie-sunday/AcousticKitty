@@ -19,19 +19,22 @@ namespace AcousticKitty.Windows.Views;
 
 internal static class ProfileView
 {
-	public static string? ResolveAvatarUrl(
-		LodestoneProfile? profile, string? fallbackAvatarUrlHash, string worldName) =>
+	public static AvatarRequest? ResolveAvatar(
+		LodestoneProfile? profile, string fallbackName, string? fallbackAvatarUrlHash,
+		string worldName) =>
 		profile?.AvatarUrlHash is { } hash
-			? AvatarUrlBuilder.Build(
-				hash, GameDataResolver.ResolveWorldName(Plugin.DataManager, profile.HomeWorldId))
-			: AvatarUrlBuilder.Build(fallbackAvatarUrlHash, worldName);
+			? AvatarRequest.For(
+				profile.Name, hash,
+				GameDataResolver.ResolveWorldName(Plugin.DataManager, profile.HomeWorldId))
+			: AvatarRequest.For(fallbackName, fallbackAvatarUrlHash, worldName);
 
-	public static void DrawAvatar(Plugin plugin, string? avatarUrl, float size)
+	public static void DrawAvatar(Plugin plugin, AvatarRequest? avatar, float size)
 	{
 		IDalamudTextureWrap? texture = null;
-		if (!string.IsNullOrEmpty(avatarUrl))
+		if (avatar != null)
 		{
-			var textureTask = plugin.AvatarTextureCache.GetOrFetchAsync(avatarUrl, CancellationToken.None);
+			var textureTask =
+				plugin.AvatarTextureCache.GetOrFetchAsync(avatar, CancellationToken.None);
 			if (textureTask.IsCompletedSuccessfully)
 			{
 				texture = textureTask.Result;
@@ -134,12 +137,34 @@ internal static class ProfileView
 		IReadOnlyList<NameHistoryEntry>? nameHistory = null, DateTime? parsedAtUtc = null)
 	{
 		ProfileView.DrawIdentityFields(profile, compareData, parsedAtUtc);
+		if (compareData == null)
+		{
+			ProfileView.DrawAlsoKnownAs(nameHistory);
+		}
+
 		ProfileView.DrawTransfers(profile, nameHistory);
 		ProfileView.DrawCoreFields(profile);
 
 		if (profile.IsPartiallyPrivate)
 		{
 			ImGui.TextColored(ImGuiColors.ErrorForeground, "This character's profile is private.");
+		}
+	}
+
+	public static void DrawAlsoKnownAs(IReadOnlyList<NameHistoryEntry>? nameHistory)
+	{
+		if (nameHistory == null)
+		{
+			return;
+		}
+
+		var otherNames = nameHistory
+			.Where(entry => !string.IsNullOrEmpty(entry.Name))
+			.Select(entry => $"{entry.Name}@{entry.HomeWorldName}")
+			.ToArray();
+		if (otherNames.Length > 0)
+		{
+			ProfileView.DrawField("Also known as", string.Join(", ", otherNames));
 		}
 	}
 

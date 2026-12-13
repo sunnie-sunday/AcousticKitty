@@ -7,12 +7,6 @@ using System;
 
 namespace AcousticKitty.Character;
 
-public enum NearbySearchMode
-{
-	Auto,
-	Manual,
-}
-
 public enum NearbyLookupState
 {
 	Pending,
