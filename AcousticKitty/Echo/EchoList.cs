@@ -30,8 +30,7 @@ public sealed class EchoList
 		var pins = EchoList.Load(Path.Combine(assemblyDirectory, FileName), dataManager, log);
 		this.All = pins;
 		this.byContentId = pins
-			.Where(pin => pin.ContentId is not null)
-			.GroupBy(pin => pin.ContentId!.Value)
+			.GroupBy(pin => pin.ContentId)
 			.ToDictionary(group => group.Key, group => group.First());
 		this.byLodestoneId = pins
 			.GroupBy(pin => pin.LodestoneId)
@@ -66,7 +65,7 @@ public sealed class EchoList
 			var connectionString =
 				new SQLiteConnectionString(databasePath, SQLiteOpenFlags.ReadOnly, true);
 			using var connection = new SQLiteConnection(connectionString);
-			rows = connection.Table<PinRow>().ToList();
+			rows = connection.Query<PinRow>("SELECT * FROM Pins");
 		}
 		catch (Exception ex)
 		{
@@ -84,7 +83,7 @@ public sealed class EchoList
 			}
 
 			pins.Add(new PinnedCharacter(
-				row.ContentId is { } contentId ? (ulong)contentId : null,
+				(ulong)row.ContentId,
 				(ulong)row.LodestoneId,
 				CharacterKey.Build(row.Name, worldId),
 				row.Name,
@@ -223,14 +222,13 @@ public sealed class ProfileRefresh
 
 	private KnownCharacter? TryGetPinRow(PinnedCharacter pin) =>
 		this.characterDirectory.TryGetByLodestoneId(pin.LodestoneId) ??
-		(pin.ContentId is { } contentId &&
-			this.characterDirectory.TryGetByContentId(contentId) is {
-				LodestoneId: null,
-				LookupState: NearbyLookupState.Pending or NearbyLookupState.NotFound
-					or NearbyLookupState.Error,
-			} unresolved
-				? unresolved
-				: null);
+		(this.characterDirectory.TryGetByContentId(pin.ContentId) is {
+			LodestoneId: null,
+			LookupState: NearbyLookupState.Pending or NearbyLookupState.NotFound
+				or NearbyLookupState.Error,
+		} unresolved
+			? unresolved
+			: null);
 
 	private void Save(PinnedCharacter pin, LodestoneProfile profile)
 	{

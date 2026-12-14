@@ -46,10 +46,10 @@ internal static class SunnieSundayReport
 				path,
 				SunnieSundayReport.ReadString(path, fields, "lodestone_id"),
 				"a Lodestone ID"),
-			ContentId =
-				SunnieSundayReport.ReadOptionalString(path, fields, "content_id") is { } contentId
-					? SunnieSundayReport.ReadNumber<long>(path, contentId, "a ContentID")
-					: null,
+			ContentId = SunnieSundayReport.ReadNumber<long>(
+				path,
+				SunnieSundayReport.ReadString(path, fields, "content_id"),
+				"a ContentID"),
 			Name = SunnieSundayReport.ReadString(path, fields, "name"),
 			HomeWorld = SunnieSundayReport.ReadString(path, fields, "world"),
 			AvatarUrlHash = SunnieSundayReport.ReadString(path, fields, "avatar"),

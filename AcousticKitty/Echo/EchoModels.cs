@@ -8,7 +8,7 @@ using SQLite;
 namespace AcousticKitty.Echo;
 
 public sealed record PinnedCharacter(
-	ulong? ContentId,
+	ulong ContentId,
 	ulong LodestoneId,
 	string NameWorldKey,
 	string Name,
@@ -24,7 +24,8 @@ internal sealed class PinRow
 	public long LodestoneId { get; set; }
 
 	[Indexed]
-	public long? ContentId { get; set; }
+	[NotNull]
+	public long ContentId { get; set; }
 
 	[NotNull]
 	public string Name { get; set; } = string.Empty;

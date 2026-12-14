@@ -41,8 +41,7 @@ public sealed class DatabaseOverviewService
 		this.dataManager = dataManager;
 		this.playerState = playerState;
 		this.pinnedLodestoneIds = echoList.All.Select(pin => pin.LodestoneId).ToHashSet();
-		var pinnedContentIds =
-			echoList.All.Select(pin => pin.ContentId).OfType<ulong>().ToHashSet();
+		var pinnedContentIds = echoList.All.Select(pin => pin.ContentId).ToHashSet();
 		this.matchedTier = new DirectoryTier(
 			[
 				NearbyLookupState.Found, NearbyLookupState.AccessRestricted,
@@ -158,8 +157,7 @@ public sealed class DatabaseOverviewService
 
 		var unlinkedPins = this.echoList.All
 			.Where(pin =>
-				(pin.ContentId is not { } contentId ||
-					this.characterDirectory.TryGetByContentId(contentId) == null) &&
+				this.characterDirectory.TryGetByContentId(pin.ContentId) == null &&
 				this.characterDirectory.TryGetByLodestoneId(pin.LodestoneId) == null)
 			.Select(pin => pin.LodestoneId);
 		var pinsWithRow = this.lodestoneCache.GetResolvedForLodestoneIds(unlinkedPins).Count;
@@ -171,10 +169,8 @@ public sealed class DatabaseOverviewService
 	{
 		var pins = this.echoList.All
 			.Select(pin => (Pin: pin, Known:
-				(pin.ContentId is { } contentId
-					? this.characterDirectory.TryGetByContentId(contentId)
-					: null)
-				?? this.characterDirectory.TryGetByLodestoneId(pin.LodestoneId)))
+				this.characterDirectory.TryGetByContentId(pin.ContentId) ??
+				this.characterDirectory.TryGetByLodestoneId(pin.LodestoneId)))
 			.ToList();
 		var storedById = this.lodestoneCache
 			.GetResolvedForLodestoneIds(pins.Select(row => row.Pin.LodestoneId))
