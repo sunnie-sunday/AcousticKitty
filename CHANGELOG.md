@@ -2,15 +2,26 @@
 
 Summary of updates in Acoustic Kitty.
 
+## Release v0.3.4 (2026-12-15)
+
+- Improves the search UI.
+- Adds new color badges for the cache.
+- Adds an avatar lookup queue.
+- Adds full Lodestone transfer history when one is detected.
+- Adds all PvP roster members to profile queues.
+- Adds a recursive FC search on Linkshell searches.
+- Fixes issues with the region of roster search results.
+- Fixes issues with the report importer.
+
 ## Release v0.3.3 (2026-12-06)
 
 - Replaces the capped cache by a full cache.
 - Improves the queue order.
 - Improves the FC cache and tag matching.
 - Improves the Database tab query/filter speed.
-- Fixes the JSON importer overwriting newer sightings
-- Fixes possible issues when downloading avatars
-- Fixes the time seen and parsed shown on profiles
+- Fixes the JSON importer overwriting newer sightings.
+- Fixes possible issues when downloading avatars.
+- Fixes the time seen and parsed shown on profiles.
 
 ## Release v0.3.2 (2026-11-29)
 
