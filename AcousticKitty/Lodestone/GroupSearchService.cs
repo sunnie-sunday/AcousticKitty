@@ -27,6 +27,7 @@ public sealed class GroupSearchService(
 	FreeCompanyStore freeCompanies,
 	MemberProfileQueue memberProfiles,
 	RosterQueue rosterQueue,
+	ReportImport reportImport,
 	IPluginLog log) : IDisposable
 {
 	private volatile GroupSearchState state = GroupSearchState.Idle;
@@ -415,6 +416,7 @@ public sealed class GroupSearchService(
 		var candidates = runMembers
 			.Where(member =>
 				member.KnownCharacter is not { LookupState: NearbyLookupState.AccessRestricted } &&
+				!echoList.IsPinnedLodestoneId(member.Entry.CharacterId) &&
 				CharacterKey.Build(member.Entry.Name, member.Entry.HomeWorldId) != ownNameWorldKey)
 			.Select(member => member.Entry)
 			.DistinctBy(entry => entry.CharacterId)
@@ -615,15 +617,19 @@ public sealed class GroupSearchService(
 
 	private void ResolveMatchedMember(ulong contentId, ulong lodestoneId)
 	{
-		var pinnedLodestoneId = echoList.TryGetByContentId(contentId)?.LodestoneId;
-		if (pinnedLodestoneId != null && pinnedLodestoneId != lodestoneId)
+		if (echoList.TryGetByContentId(contentId) is { } pin)
 		{
+			if (pin.LodestoneId == lodestoneId)
+			{
+				reportImport.ResolvePin(pin);
+			}
+
 			return;
 		}
 
 		characterDirectory.ClaimLodestoneId(
-			contentId, lodestoneId, NearbyLookupState.Found,
-			releaseOthers: pinnedLodestoneId == lodestoneId, DateTime.UtcNow);
+			contentId, lodestoneId, NearbyLookupState.Found, releaseOthers: false,
+			DateTime.UtcNow);
 	}
 
 	#endregion

@@ -4,16 +4,11 @@
 // SPDX-FileContributor: Contributions by /xivg/
 
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
-using System.Threading;
-using System.Threading.Tasks;
-using AcousticKitty.Character;
 using AcousticKitty.Common;
-using AcousticKitty.Lodestone;
 using Dalamud.Plugin.Services;
 using SQLite;
 
@@ -83,6 +78,12 @@ public sealed class EchoList
 		catch (Exception ex)
 		{
 			log.Error(ex, $"Failed to read {FileName}; no character is pinned.");
+			return (Array.Empty<PinnedCharacter>(), null);
+		}
+
+		if (report == null)
+		{
+			log.Error($"{FileName} has no report version; no character is pinned.");
 			return (Array.Empty<PinnedCharacter>(), null);
 		}
 
@@ -162,143 +163,4 @@ public sealed class EchoList
 
 	private static string[] ReadList(string? json) =>
 		json == null ? [] : JsonSerializer.Deserialize<string[]>(json) ?? [];
-}
-
-public sealed class ProfileRefresh
-{
-	private readonly ILodestoneClient client;
-	private readonly LodestoneCache lodestoneCache;
-	private readonly CharacterDirectory characterDirectory;
-	private readonly Configuration configuration;
-	private readonly string pluginVersion;
-	private readonly IDataManager dataManager;
-	private readonly IPluginLog log;
-	private readonly ConcurrentQueue<(PinnedCharacter Pin, string WorldName)> pending;
-
-	public ProfileRefresh(
-		ILodestoneClient client,
-		LodestoneCache lodestoneCache,
-		EchoList echoList,
-		CharacterDirectory characterDirectory,
-		Configuration configuration,
-		string pluginVersion,
-		IDataManager dataManager,
-		IPluginLog log)
-	{
-		this.client = client;
-		this.lodestoneCache = lodestoneCache;
-		this.characterDirectory = characterDirectory;
-		this.configuration = configuration;
-		this.pluginVersion = pluginVersion;
-		this.dataManager = dataManager;
-		this.log = log;
-		this.pending = new ConcurrentQueue<(PinnedCharacter, string)>(
-			configuration.PinnedProfilesRefreshedFor == pluginVersion
-				? []
-				: echoList.All.Select(pin =>
-					(pin, GameDataResolver.ResolveWorldName(dataManager, pin.HomeWorldId))));
-	}
-
-	public int PendingCount => this.pending.Count;
-
-	public IReadOnlyList<(PinnedCharacter Pin, string WorldName)> Pending => this.pending.ToArray();
-
-	public async Task<bool> TryRefreshNextAsync(CancellationToken cancellationToken)
-	{
-		if (!this.pending.TryPeek(out var next))
-		{
-			return false;
-		}
-
-		var pin = next.Pin;
-
-		try
-		{
-			var profile = await this.client
-				.GetProfileAsync(pin.LodestoneId, this.dataManager, cancellationToken)
-				.ConfigureAwait(false);
-			this.RecordRenameIfChanged(pin, profile);
-			this.Save(pin, profile);
-			this.UpdateRowState(pin, NearbyLookupState.Found);
-		}
-		catch (LodestoneAccessRestrictedException)
-		{
-			this.UpdateRowState(pin, NearbyLookupState.AccessRestricted);
-		}
-		catch (LodestoneNotFoundException) when (this.TryGetPinRow(pin) is { } known)
-		{
-			this.lodestoneCache.SavePinnedProfileSnapshot(
-				pin.LodestoneId, known.LookupState == NearbyLookupState.AccessRestricted);
-			this.characterDirectory.SetLookupResult(
-				known.Data.ContentId, pin.LodestoneId, NearbyLookupState.Deleted, null);
-			this.log.Information($"{pin.Name} was deleted from The Lodestone ({pin.LodestoneId}).");
-		}
-		catch (LodestoneUnavailableException)
-		{
-			return true;
-		}
-		catch (Exception ex) when (ex is not OperationCanceledException)
-		{
-			this.log.Warning(
-				$"Failed to refresh pinned character {pin.Name}'s Lodestone profile: " +
-				$"{ex.GetType()}: {ex.Message}");
-		}
-
-		this.pending.TryDequeue(out _);
-		if (this.pending.IsEmpty)
-		{
-			this.configuration.PinnedProfilesRefreshedFor = this.pluginVersion;
-			this.configuration.Save();
-			this.log.Information("Refreshed the pinned characters' Lodestone profiles.");
-		}
-
-		return true;
-	}
-
-	private void UpdateRowState(PinnedCharacter pin, NearbyLookupState state)
-	{
-		if (this.TryGetPinRow(pin) is { } known &&
-			known.LookupState != state &&
-			(known.LodestoneId == null ||
-				known.LookupState is NearbyLookupState.Found or NearbyLookupState.AccessRestricted
-					or NearbyLookupState.Deleted))
-		{
-			this.characterDirectory.SetLookupResult(
-				known.Data.ContentId, pin.LodestoneId, state, null);
-		}
-	}
-
-	private void RecordRenameIfChanged(PinnedCharacter pin, LodestoneProfile profile)
-	{
-		if (this.TryGetPinRow(pin) is not { } known || known.Data.ContentId != pin.ContentId ||
-			(string.Equals(known.Data.Name, profile.Name, StringComparison.OrdinalIgnoreCase) &&
-				known.Data.HomeWorldId == profile.HomeWorldId))
-		{
-			return;
-		}
-
-		CharacterTransferRecorder.Record(
-			this.characterDirectory, this.dataManager,
-			known.Data.ContentId, known.Data.Name, known.Data.HomeWorldId, known.LastSeenUtc,
-			profile.Name, profile.HomeWorldId, pin.LodestoneId);
-		this.characterDirectory.UpdateNameWorld(
-			known.Data.ContentId, profile.Name, profile.HomeWorldId);
-		this.characterDirectory.SetLookupResult(
-			known.Data.ContentId, pin.LodestoneId, NearbyLookupState.Found, null);
-	}
-
-	private KnownCharacter? TryGetPinRow(PinnedCharacter pin) =>
-		this.characterDirectory.TryGetByLodestoneId(pin.LodestoneId) ??
-		(this.characterDirectory.TryGetByContentId(pin.ContentId) is {
-			LodestoneId: null,
-			LookupState: NearbyLookupState.Pending or NearbyLookupState.NotFound
-				or NearbyLookupState.Error,
-		} unresolved
-			? unresolved
-			: null);
-
-	private void Save(PinnedCharacter pin, LodestoneProfile profile)
-	{
-		this.lodestoneCache.SaveCachedProfile(profile, DateTime.UtcNow);
-	}
 }

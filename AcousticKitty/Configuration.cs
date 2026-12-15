@@ -21,7 +21,7 @@ public sealed class Configuration : IPluginConfiguration
 
 	public QueueMode NearbySearchMode { get; set; } = QueueMode.Auto;
 	public QueueMode RosterQueueMode { get; set; } = QueueMode.Auto;
-	public string? PinnedProfilesRefreshedFor { get; set; }
+	public string? ReportAppliedFor { get; set; }
 
 	public void Save()
 	{

@@ -185,7 +185,7 @@ public sealed class DatabaseOverviewService
 			.Select(row =>
 			{
 				var (pin, known) = row;
-				var isPrivate = known is { LookupState: NearbyLookupState.AccessRestricted };
+				var isPrivate = pin.LodestoneStatus == PinStatus.Private;
 				LodestoneProfile profile;
 				DateTime? profileParsedAtUtc;
 				if (storedById.GetValueOrDefault(pin.LodestoneId) is { } stored)
@@ -310,5 +310,6 @@ public sealed class DatabaseOverviewService
 	private static LodestoneProfile BuildReportProfile(PinnedCharacter pin) =>
 		new(
 			pin.LodestoneId, pin.Name, pin.HomeWorldId, pin.AvatarUrlHash,
-			isPartiallyPrivate: false, pin.FreeCompanyId, pin.FreeCompanyName);
+			isPartiallyPrivate: pin.LodestoneStatus == PinStatus.Private, pin.FreeCompanyId,
+			pin.FreeCompanyName);
 }

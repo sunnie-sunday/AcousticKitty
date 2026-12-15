@@ -42,7 +42,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 	private readonly AvatarWorldHistoryService avatarWorldHistory;
 	private readonly GroupSearchService groupSearch;
 	private readonly FreeCompanyStore freeCompanies;
-	private readonly ProfileRefresh profileRefresh;
+	private readonly ReportImport reportImport;
 	private readonly MemberProfileQueue memberProfiles;
 	private readonly RosterQueue rosterQueue;
 	private readonly IPluginLog log;
@@ -79,7 +79,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 		AvatarWorldHistoryService avatarWorldHistory,
 		GroupSearchService groupSearch,
 		FreeCompanyStore freeCompanies,
-		ProfileRefresh profileRefresh,
+		ReportImport reportImport,
 		MemberProfileQueue memberProfiles,
 		RosterQueue rosterQueue,
 		IPluginLog log)
@@ -98,7 +98,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 		this.avatarWorldHistory = avatarWorldHistory;
 		this.groupSearch = groupSearch;
 		this.freeCompanies = freeCompanies;
-		this.profileRefresh = profileRefresh;
+		this.reportImport = reportImport;
 		this.memberProfiles = memberProfiles;
 		this.rosterQueue = rosterQueue;
 		this.log = log;
@@ -254,7 +254,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 		foreach (var data in snapshots)
 		{
 			this.HandleNameReuseIfDetected(data, scanUtc);
-			this.QueuePinnedFetchIfUnresolved(data.ContentId, scanUtc);
+			this.ResolvePinIfPending(data.ContentId);
 		}
 
 		this.characterDirectory.PromoteMatureConflictHolds(scanUtc);
@@ -453,13 +453,6 @@ public sealed partial class NearbyCharactersService : IDisposable
 			{
 				await this.client.WaitUntilAvailableAsync(this.drainStopCts.Token).ConfigureAwait(false);
 
-				if (await this.profileRefresh
-					.TryRefreshNextAsync(this.drainStopCts.Token)
-					.ConfigureAwait(false))
-				{
-					continue;
-				}
-
 				if (await this.memberProfiles
 					.TryFetchNextAsync(this.drainStopCts.Token)
 					.ConfigureAwait(false))
@@ -505,16 +498,19 @@ public sealed partial class NearbyCharactersService : IDisposable
 		var contentId = known.Data.ContentId;
 		this.activeContentIdOrZero = contentId;
 		var worldName = GameDataResolver.ResolveWorldName(this.dataManager, known.Data.HomeWorldId);
-		var overrideLodestoneId = known.OverrideLodestoneId ?? (known.LodestoneId == null
-			? this.echoList.TryGetByContentId(contentId)?.LodestoneId
-			: null);
 		ulong? lodestoneId = null;
 		try
 		{
+			if (this.echoList.TryGetByContentId(contentId) is { } pin)
+			{
+				this.reportImport.ResolvePin(pin);
+				return;
+			}
+
 			MemberListEntry? searchEntry = null;
 			LodestoneProfile? profile = null;
 			var isPrivate = false;
-			if (overrideLodestoneId is { } overrideId)
+			if (known.OverrideLodestoneId is { } overrideId)
 			{
 				try
 				{
@@ -526,16 +522,8 @@ public sealed partial class NearbyCharactersService : IDisposable
 				{
 					isPrivate = true;
 				}
-				catch (LodestoneNotFoundException) when (
-					this.echoList.IsPinned(contentId, overrideId))
-				{
-					this.MarkDeleted(known, overrideId);
-					return;
-				}
 
-				if (profile != null &&
-					this.echoList.TryGetByContentId(contentId)?.LodestoneId != overrideId &&
-					!NearbyCharactersService.SameNameWorld(profile, known.Data))
+				if (profile != null && !NearbyCharactersService.SameNameWorld(profile, known.Data))
 				{
 					this.MarkHidden(known);
 					return;
@@ -584,11 +572,10 @@ public sealed partial class NearbyCharactersService : IDisposable
 				lodestoneId = searchEntry.CharacterId;
 			}
 
-			var isPinRow = this.echoList.TryGetByContentId(contentId)?.LodestoneId == lodestoneId;
 			if (!this.characterDirectory.ClaimLodestoneId(
 				contentId, lodestoneId.Value,
 				isPrivate ? NearbyLookupState.AccessRestricted : NearbyLookupState.Found,
-				releaseOthers: isPinRow, DateTime.UtcNow))
+				releaseOthers: false, DateTime.UtcNow))
 			{
 				return;
 			}
@@ -652,9 +639,10 @@ public sealed partial class NearbyCharactersService : IDisposable
 	private ulong? FindUnheldCachedId(KnownCharacter known) =>
 		this.lodestoneCache
 			.FindIdsByName(known.Data.Name, known.Data.HomeWorldId)
+			.Where(id => !this.echoList.IsPinnedLodestoneId(id) &&
+				!this.characterDirectory.IsLodestoneIdHeldByOther(id, known.Data.ContentId))
 			.Select(id => (ulong?)id)
-			.FirstOrDefault(id => !this.characterDirectory.IsLodestoneIdHeldByOther(
-				id!.Value, known.Data.ContentId));
+			.FirstOrDefault();
 
 	private static bool SameNameWorld(LodestoneProfile profile, PlayerLocalData data) =>
 		string.Equals(profile.Name, data.Name, StringComparison.OrdinalIgnoreCase) &&
@@ -701,10 +689,6 @@ public sealed partial class NearbyCharactersService : IDisposable
 			{
 				this.MarkDeleted(owner, cachedId);
 			}
-			else if (this.echoList.IsPinnedLodestoneId(cachedId))
-			{
-				this.lodestoneCache.SavePinnedProfileSnapshot(cachedId, isPrivate: false);
-			}
 
 			if (this.characterDirectory.TryGetByLodestoneId(cachedId) == null)
 			{
@@ -728,18 +712,13 @@ public sealed partial class NearbyCharactersService : IDisposable
 		this.log.Information($"{known.Data.Name} was deleted from The Lodestone ({lodestoneId}).");
 	}
 
-	private void QueuePinnedFetchIfUnresolved(ulong contentId, DateTime scanUtc)
+	private void ResolvePinIfPending(ulong contentId)
 	{
-		if (this.echoList.TryGetByContentId(contentId) is not { } pin)
+		if (this.echoList.TryGetByContentId(contentId) is { } pin &&
+			this.characterDirectory.TryGetByContentId(contentId) is
+				{ LookupState: NearbyLookupState.Pending })
 		{
-			return;
-		}
-
-		if (this.characterDirectory.TryGetByContentId(contentId) is {
-			LookupState: NearbyLookupState.Pending, LodestoneId: null, OverrideLodestoneId: null,
-		})
-		{
-			this.characterDirectory.QueueOverride(contentId, pin.LodestoneId, scanUtc);
+			this.reportImport.ResolvePin(pin);
 		}
 	}
 

@@ -51,12 +51,12 @@ public sealed class Plugin : IDalamudPlugin
 	internal GroupSearchService GroupSearchService { get; }
 	internal NearbyCharactersService NearbyCharactersService { get; }
 	internal DatabaseOverviewService DatabaseOverviewService { get; }
-	internal ProfileRefresh ProfileRefresh { get; }
+	internal EchoList EchoList { get; }
 	internal MemberProfileQueue MemberProfiles { get; }
 	internal RosterQueue RosterQueue { get; }
 
 	private readonly LodestoneCache lodestoneCache;
-	private readonly EchoList echoList;
+	private readonly ReportImport reportImport;
 	private readonly CharacterDirectory characterDirectory;
 	private readonly AvatarWorldHistoryService avatarWorldHistoryService;
 	private readonly MainWindow mainWindow;
@@ -95,32 +95,27 @@ public sealed class Plugin : IDalamudPlugin
 		}
 
 		this.LodestoneClient = new LodestoneClient(Log);
-		this.echoList =
+		this.EchoList =
 			new EchoList(PluginInterface.AssemblyLocation.DirectoryName!, DataManager, Log);
 		this.AvatarRequests = new AvatarRequestBoard();
 		this.avatarWorldHistoryService = new AvatarWorldHistoryService(
-			this.LodestoneClient, this.characterDirectory, this.lodestoneCache, this.echoList,
+			this.LodestoneClient, this.characterDirectory, this.lodestoneCache, this.EchoList,
 			this.AvatarRequests, DataManager, Log);
-		this.ProfileRefresh = new ProfileRefresh(
-			this.LodestoneClient,
-			this.lodestoneCache,
-			this.echoList,
-			this.characterDirectory,
-			this.Configuration,
-			PluginInterface.Manifest.AssemblyVersion.ToString(),
-			DataManager,
-			Log);
 		this.MemberProfiles = new MemberProfileQueue(
 			this.LodestoneClient, this.lodestoneCache, DataManager, Log);
 		this.RosterQueue = new RosterQueue(
 			this.LodestoneClient, this.lodestoneCache.FreeCompanies, this.characterDirectory,
 			DataManager, start: this.Configuration.RosterQueueMode == QueueMode.Auto, Log);
+		this.reportImport = new ReportImport(
+			this.EchoList, this.characterDirectory, this.lodestoneCache, this.RosterQueue,
+			DataManager, Log);
+		this.reportImport.ApplyOnce(this.Configuration);
 		this.AvatarTextureCache = new AvatarTextureCache(
 			this.LodestoneClient, TextureProvider, this.AvatarRequests);
 		this.GroupSearchService = new GroupSearchService(
 			this.LodestoneClient,
 			this.lodestoneCache,
-			this.echoList,
+			this.EchoList,
 			this.characterDirectory,
 			DataManager,
 			PlayerState,
@@ -128,6 +123,7 @@ public sealed class Plugin : IDalamudPlugin
 			this.lodestoneCache.FreeCompanies,
 			this.MemberProfiles,
 			this.RosterQueue,
+			this.reportImport,
 			Log);
 		this.MemberProfiles.Finished += this.GroupSearchService.OnMemberProfileFinished;
 		this.RosterQueue.PageFetched += this.GroupSearchService.OnRosterPageFetched;
@@ -140,18 +136,19 @@ public sealed class Plugin : IDalamudPlugin
 			DataManager,
 			this.LodestoneClient,
 			this.lodestoneCache,
-			this.echoList,
+			this.EchoList,
 			this.characterDirectory,
 			this.Configuration,
 			this.avatarWorldHistoryService,
 			this.GroupSearchService,
 			this.lodestoneCache.FreeCompanies,
-			this.ProfileRefresh,
+			this.reportImport,
 			this.MemberProfiles,
 			this.RosterQueue,
 			Log);
 		this.DatabaseOverviewService = new DatabaseOverviewService(
-			this.lodestoneCache, this.echoList, this.characterDirectory, DataManager, PlayerState, Log);
+			this.lodestoneCache, this.EchoList, this.characterDirectory, DataManager, PlayerState,
+			Log);
 
 		this.mainWindow = new MainWindow(this);
 

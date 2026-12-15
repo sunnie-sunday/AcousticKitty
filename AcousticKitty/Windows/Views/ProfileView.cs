@@ -134,7 +134,8 @@ internal static class ProfileView
 
 	public static void DrawCollapsedBody(
 		LodestoneProfile profile, PlayerLocalData? compareData = null,
-		IReadOnlyList<NameHistoryEntry>? nameHistory = null, DateTime? parsedAtUtc = null)
+		IReadOnlyList<NameHistoryEntry>? nameHistory = null, DateTime? parsedAtUtc = null,
+		DateTime? privateAsOfUtc = null)
 	{
 		ProfileView.DrawIdentityFields(profile, compareData, parsedAtUtc);
 		if (compareData == null)
@@ -147,7 +148,11 @@ internal static class ProfileView
 
 		if (profile.IsPartiallyPrivate)
 		{
-			ImGui.TextColored(ImGuiColors.ErrorForeground, "This character's profile is private.");
+			ImGui.TextColored(
+				ImGuiColors.ErrorForeground,
+				privateAsOfUtc is { } asOfUtc
+					? $"This character's profile was private as of {DisplayFormat.Date(asOfUtc)}."
+					: "This character's profile is private.");
 		}
 	}
 
