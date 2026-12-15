@@ -17,7 +17,6 @@ public sealed class ReportImport(
 	EchoList echoList,
 	CharacterDirectory characterDirectory,
 	LodestoneCache lodestoneCache,
-	RosterQueue rosterQueue,
 	IDataManager dataManager,
 	IPluginLog log)
 {
@@ -72,11 +71,6 @@ public sealed class ReportImport(
 		lodestoneCache.SaveResolvedId(
 			pin.LodestoneId, pin.Name, pin.HomeWorldId, committedAtUtc, pin.AvatarUrlHash,
 			pin.FreeCompanyId, pin.FreeCompanyName, freeCompanyKnown: true);
-
-		if (row != null)
-		{
-			this.RecordFreeCompanyTag(row, pin);
-		}
 	}
 
 	private void RenameIfSeenBefore(PinnedCharacter pin, DateTime committedAtUtc)
@@ -128,16 +122,6 @@ public sealed class ReportImport(
 
 	private string WorldName(uint homeWorldId) =>
 		GameDataResolver.ResolveWorldName(dataManager, homeWorldId);
-
-	private void RecordFreeCompanyTag(KnownCharacter row, PinnedCharacter pin)
-	{
-		if (row.Data.HomeWorldId == pin.HomeWorldId &&
-			FreeCompanyTagSighting.From(row, pin.FreeCompanyId, dataManager) is { } sighting &&
-			lodestoneCache.FreeCompanies.RecordTags([sighting])[0])
-		{
-			rosterQueue.ForceResolveForHiddenWithTag(row, pin.FreeCompanyId, pin.FreeCompanyName);
-		}
-	}
 
 	private static bool KeepsTransferred(KnownCharacter row, PinnedCharacter pin) =>
 		row.LookupState == NearbyLookupState.Transferred && !ReportImport.SameNameWorld(row, pin);

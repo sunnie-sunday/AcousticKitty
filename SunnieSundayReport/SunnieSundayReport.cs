@@ -5,6 +5,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -20,17 +21,22 @@ internal static class SunnieSundayReport
 
 	public static int Main(string[] args)
 	{
-		if (args.Length != 4 || string.IsNullOrWhiteSpace(args[2]) ||
-			!DateTimeOffset.TryParse(
-				args[3], CultureInfo.InvariantCulture, DateTimeStyles.None, out var committedAt))
+		if (args.Length != 3 || string.IsNullOrWhiteSpace(args[2]))
 		{
 			Console.Error.WriteLine(
-				"Usage: SunnieSundayReport <characters directory> <output .db3> " +
-				"<report version> <report commit time>");
+				"Usage: SunnieSundayReport <report clone> <output .db3> <report version>");
 			return 2;
 		}
 
-		var rows = Directory.EnumerateFiles(args[0], "*.md")
+		if (SunnieSundayReport.ReadCommitTime(args[0]) is not { } committedAt)
+		{
+			Console.Error.WriteLine(
+				$"SunnieSundayReport: can't read the commit time of {args[0]} with git.");
+			return 1;
+		}
+
+		var charactersDirectory = Path.Combine(args[0], "content", "characters");
+		var rows = Directory.EnumerateFiles(charactersDirectory, "*.md")
 			.Where(path => !Path.GetFileName(path).StartsWith('_'))
 			.Select(SunnieSundayReport.ReadCharacter)
 			.OrderBy(row => row.LodestoneId)
@@ -45,6 +51,28 @@ internal static class SunnieSundayReport
 			$"SunnieSundayReport: wrote {rows.Count} pin(s) from report {report.Version} " +
 			$"({committedAt.UtcDateTime:yyyy-MM-ddTHH:mm:ssZ}) to {args[1]}.");
 		return 0;
+	}
+
+	private static DateTimeOffset? ReadCommitTime(string clone)
+	{
+		var start = new ProcessStartInfo("git") { RedirectStandardOutput = true };
+		foreach (var argument in new[] { "-C", clone, "log", "-1", "--format=%cI" })
+		{
+			start.ArgumentList.Add(argument);
+		}
+
+		using var git = Process.Start(start);
+		if (git == null)
+		{
+			return null;
+		}
+
+		var output = git.StandardOutput.ReadToEnd().Trim();
+		git.WaitForExit();
+		return git.ExitCode == 0 && DateTimeOffset.TryParse(
+			output, CultureInfo.InvariantCulture, DateTimeStyles.None, out var committedAt)
+			? committedAt
+			: null;
 	}
 
 	private static PinRow ReadCharacter(string path)

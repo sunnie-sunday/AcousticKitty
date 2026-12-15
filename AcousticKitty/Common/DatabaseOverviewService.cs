@@ -191,7 +191,8 @@ public sealed class DatabaseOverviewService
 				if (storedById.GetValueOrDefault(pin.LodestoneId) is { } stored)
 				{
 					profile = stored.ToProfile(isPrivate);
-					profileParsedAtUtc = stored.ResolvedAtUtc;
+					profileParsedAtUtc =
+						this.echoList.ParsedAtUtc(stored.LodestoneId, stored.ResolvedAtUtc);
 				}
 				else
 				{

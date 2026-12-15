@@ -304,9 +304,6 @@ public sealed partial class CharacterDirectory : IDisposable
 			.SelectMany(chunk => this.nameHistory.GetNamedWorldsByLodestoneId(chunk))
 			.ToArray();
 
-	public IReadOnlyList<string> GetHistoryWorldNames(ulong contentId) =>
-		this.nameHistory.GetHistoryWorldNames(contentId);
-
 	public IReadOnlyDictionary<ulong, IReadOnlyList<NameHistoryEntry>> GetNameHistories(
 		IEnumerable<ulong> contentIds) =>
 		contentIds

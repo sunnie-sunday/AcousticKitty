@@ -97,6 +97,9 @@ public sealed class Plugin : IDalamudPlugin
 		this.LodestoneClient = new LodestoneClient(Log);
 		this.EchoList =
 			new EchoList(PluginInterface.AssemblyLocation.DirectoryName!, DataManager, Log);
+		this.reportImport = new ReportImport(
+			this.EchoList, this.characterDirectory, this.lodestoneCache, DataManager, Log);
+		this.reportImport.ApplyOnce(this.Configuration);
 		this.AvatarRequests = new AvatarRequestBoard();
 		this.avatarWorldHistoryService = new AvatarWorldHistoryService(
 			this.LodestoneClient, this.characterDirectory, this.lodestoneCache, this.EchoList,
@@ -106,10 +109,6 @@ public sealed class Plugin : IDalamudPlugin
 		this.RosterQueue = new RosterQueue(
 			this.LodestoneClient, this.lodestoneCache.FreeCompanies, this.characterDirectory,
 			DataManager, start: this.Configuration.RosterQueueMode == QueueMode.Auto, Log);
-		this.reportImport = new ReportImport(
-			this.EchoList, this.characterDirectory, this.lodestoneCache, this.RosterQueue,
-			DataManager, Log);
-		this.reportImport.ApplyOnce(this.Configuration);
 		this.AvatarTextureCache = new AvatarTextureCache(
 			this.LodestoneClient, TextureProvider, this.AvatarRequests);
 		this.GroupSearchService = new GroupSearchService(

@@ -102,7 +102,6 @@ public sealed record ResolvedCharacterEntry(
 			this.FreeCompanyId, this.FreeCompanyName);
 }
 
-
 public sealed record MemberListEntry(
 	ulong CharacterId,
 	string Name,

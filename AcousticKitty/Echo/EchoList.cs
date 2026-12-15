@@ -56,6 +56,11 @@ public sealed class EchoList
 	public PinnedCharacter? TryGetByContentId(ulong contentId) =>
 		this.byContentId.GetValueOrDefault(contentId);
 
+	public DateTime? ParsedAtUtc(ulong lodestoneId, DateTime resolvedAtUtc) =>
+		resolvedAtUtc == this.ReportCommittedAtUtc && this.byLodestoneId.ContainsKey(lodestoneId)
+			? null
+			: resolvedAtUtc;
+
 	private static (IReadOnlyList<PinnedCharacter> Pins, ReportRow? Report) Load(
 		string databasePath, IDataManager dataManager, IPluginLog log)
 	{
@@ -117,7 +122,7 @@ public sealed class EchoList
 		PinRow row, IDataManager dataManager, IPluginLog log)
 	{
 		var worldIds = new List<uint>();
-		foreach (var worldName in EchoList.ReadList(row.Transfers))
+		foreach (var worldName in EchoList.ReadList(row, row.Transfers, "transfers", log))
 		{
 			if (GameDataResolver.TryResolveWorldId(dataManager, worldName) is { } worldId)
 			{
@@ -137,7 +142,7 @@ public sealed class EchoList
 		PinRow row, IDataManager dataManager, IPluginLog log)
 	{
 		var pastNames = new List<PinnedPastName>();
-		foreach (var entry in EchoList.ReadList(row.Aka))
+		foreach (var entry in EchoList.ReadList(row, row.Aka, "aka", log))
 		{
 			var separator = entry.LastIndexOf('@');
 			if (separator <= 0)
@@ -161,6 +166,23 @@ public sealed class EchoList
 		return pastNames;
 	}
 
-	private static string[] ReadList(string? json) =>
-		json == null ? [] : JsonSerializer.Deserialize<string[]>(json) ?? [];
+	private static string[] ReadList(PinRow row, string? json, string field, IPluginLog log)
+	{
+		if (json == null)
+		{
+			return [];
+		}
+
+		try
+		{
+			return (JsonSerializer.Deserialize<string[]>(json) ?? [])
+				.Where(item => !string.IsNullOrWhiteSpace(item))
+				.ToArray();
+		}
+		catch (JsonException)
+		{
+			log.Warning($"{FileName}: skipping {row.Name}'s {field}, not a list of names.");
+			return [];
+		}
+	}
 }

@@ -428,7 +428,9 @@ public sealed partial class NearbyCharactersService : IDisposable
 			? this.lodestoneCache.TryGetById(lodestoneId)
 			: null;
 		var profile = entry?.ToProfile(known.LookupState == NearbyLookupState.AccessRestricted);
-		var profileParsedAtUtc = entry?.ResolvedAtUtc;
+		var profileParsedAtUtc = entry != null
+			? this.echoList.ParsedAtUtc(entry.LodestoneId, entry.ResolvedAtUtc)
+			: null;
 		var avatarUrlHash = entry?.AvatarUrlHash;
 
 		var worldName = GameDataResolver.ResolveWorldName(this.dataManager, known.Data.HomeWorldId);

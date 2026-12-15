@@ -605,7 +605,8 @@ public sealed class GroupSearchService(
 			if (stored.TryGetValue(entry.CharacterId, out var row))
 			{
 				member.Profile = row.ToProfile(isPrivate);
-				member.ProfileParsedAtUtc = row.ResolvedAtUtc;
+				member.ProfileParsedAtUtc =
+					echoList.ParsedAtUtc(row.LodestoneId, row.ResolvedAtUtc);
 			}
 			else
 			{
