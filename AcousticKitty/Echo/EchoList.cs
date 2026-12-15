@@ -8,6 +8,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using AcousticKitty.Character;
@@ -27,18 +28,28 @@ public sealed class EchoList
 
 	public EchoList(string assemblyDirectory, IDataManager dataManager, IPluginLog log)
 	{
-		var pins = EchoList.Load(Path.Combine(assemblyDirectory, FileName), dataManager, log);
+		var (pins, report) =
+			EchoList.Load(Path.Combine(assemblyDirectory, FileName), dataManager, log);
 		this.All = pins;
+		this.ReportVersion = report?.Version;
+		this.ReportCommittedAtUtc =
+			report != null ? UtcTimestamp.FromStored(report.CommittedAt) : null;
 		this.byContentId = pins
 			.GroupBy(pin => pin.ContentId)
 			.ToDictionary(group => group.Key, group => group.First());
 		this.byLodestoneId = pins
 			.GroupBy(pin => pin.LodestoneId)
 			.ToDictionary(group => group.Key, group => group.First());
-		log.Information($"Loaded {pins.Count} pinned character(s) from {FileName}.");
+		log.Information(
+			$"Loaded {pins.Count} pinned character(s) from {FileName}, " +
+			$"report {this.ReportVersion ?? "unknown"}.");
 	}
 
 	public IReadOnlyList<PinnedCharacter> All { get; }
+
+	public string? ReportVersion { get; }
+
+	public DateTime? ReportCommittedAtUtc { get; }
 
 	public bool IsPinned(ulong contentId, ulong? lodestoneId) =>
 		this.byContentId.ContainsKey(contentId) ||
@@ -50,27 +61,29 @@ public sealed class EchoList
 	public PinnedCharacter? TryGetByContentId(ulong contentId) =>
 		this.byContentId.GetValueOrDefault(contentId);
 
-	private static IReadOnlyList<PinnedCharacter> Load(
+	private static (IReadOnlyList<PinnedCharacter> Pins, ReportRow? Report) Load(
 		string databasePath, IDataManager dataManager, IPluginLog log)
 	{
 		if (!File.Exists(databasePath))
 		{
 			log.Warning($"{FileName} is missing next to the plugin; no character is pinned.");
-			return Array.Empty<PinnedCharacter>();
+			return (Array.Empty<PinnedCharacter>(), null);
 		}
 
 		List<PinRow> rows;
+		ReportRow? report;
 		try
 		{
 			var connectionString =
 				new SQLiteConnectionString(databasePath, SQLiteOpenFlags.ReadOnly, true);
 			using var connection = new SQLiteConnection(connectionString);
 			rows = connection.Query<PinRow>("SELECT * FROM Pins");
+			report = connection.Query<ReportRow>("SELECT * FROM Report").SingleOrDefault();
 		}
 		catch (Exception ex)
 		{
 			log.Error(ex, $"Failed to read {FileName}; no character is pinned.");
-			return Array.Empty<PinnedCharacter>();
+			return (Array.Empty<PinnedCharacter>(), null);
 		}
 
 		var pins = new List<PinnedCharacter>(rows.Count);
@@ -90,11 +103,65 @@ public sealed class EchoList
 				worldId,
 				row.AvatarUrlHash,
 				row.FreeCompanyId is { } freeCompanyId ? (ulong)freeCompanyId : null,
-				row.FreeCompanyName));
+				row.FreeCompanyName,
+				row.LodestoneStatus,
+				EchoList.ResolveTransfers(row, dataManager, log),
+				EchoList.ResolvePastNames(row, dataManager, log)));
 		}
 
-		return pins;
+		return (pins, report);
 	}
+
+	private static IReadOnlyList<uint> ResolveTransfers(
+		PinRow row, IDataManager dataManager, IPluginLog log)
+	{
+		var worldIds = new List<uint>();
+		foreach (var worldName in EchoList.ReadList(row.Transfers))
+		{
+			if (GameDataResolver.TryResolveWorldId(dataManager, worldName) is { } worldId)
+			{
+				worldIds.Add(worldId);
+			}
+			else
+			{
+				log.Warning(
+					$"{FileName}: skipping {row.Name}'s transfer to unknown world '{worldName}'.");
+			}
+		}
+
+		return worldIds;
+	}
+
+	private static IReadOnlyList<PinnedPastName> ResolvePastNames(
+		PinRow row, IDataManager dataManager, IPluginLog log)
+	{
+		var pastNames = new List<PinnedPastName>();
+		foreach (var entry in EchoList.ReadList(row.Aka))
+		{
+			var separator = entry.LastIndexOf('@');
+			if (separator <= 0)
+			{
+				continue;
+			}
+
+			var worldName = entry[(separator + 1)..];
+			if (GameDataResolver.TryResolveWorldId(dataManager, worldName) is { } worldId)
+			{
+				pastNames.Add(new PinnedPastName(entry[..separator], worldId));
+			}
+			else
+			{
+				log.Warning(
+					$"{FileName}: skipping {row.Name}'s past name '{entry}', " +
+					$"unknown world '{worldName}'.");
+			}
+		}
+
+		return pastNames;
+	}
+
+	private static string[] ReadList(string? json) =>
+		json == null ? [] : JsonSerializer.Deserialize<string[]>(json) ?? [];
 }
 
 public sealed class ProfileRefresh

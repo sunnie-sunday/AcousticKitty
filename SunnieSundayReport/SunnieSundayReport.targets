@@ -17,7 +17,10 @@
 			<StaleReportDirectory Remove="@(StaleReportDirectory)" Condition="'%(StaleReportDirectory.Filename)%(StaleReportDirectory.Extension)' == '$(ReportVersion)'" />
 		</ItemGroup>
 		<RemoveDir Directories="@(StaleReportDirectory)" ContinueOnError="WarnAndContinue" />
-		<Exec Command="&quot;$([MSBuild]::ValueOrDefault('$(DOTNET_HOST_PATH)', 'dotnet'))&quot; &quot;@(SunnieSundayReport)&quot; &quot;$(ReportDirectory)\content\characters&quot; &quot;$(EchoListPath)&quot;" />
+		<Exec Command="git -C &quot;$(ReportDirectory)&quot; log -1 --format=%25cI" ConsoleToMSBuild="true" StandardOutputImportance="low">
+			<Output TaskParameter="ConsoleOutput" PropertyName="ReportCommittedAt" />
+		</Exec>
+		<Exec Command="&quot;$([MSBuild]::ValueOrDefault('$(DOTNET_HOST_PATH)', 'dotnet'))&quot; &quot;@(SunnieSundayReport)&quot; &quot;$(ReportDirectory)\content\characters&quot; &quot;$(EchoListPath)&quot; &quot;$(ReportVersion)&quot; &quot;$(ReportCommittedAt)&quot;" />
 		<ItemGroup>
 			<Content Include="$(EchoListPath)" Link="stalkers.db3" CopyToOutputDirectory="PreserveNewest" />
 			<FileWrites Include="$(EchoListPath)" />
