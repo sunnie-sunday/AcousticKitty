@@ -193,12 +193,6 @@ public sealed class DatabaseOverviewService
 					profile = stored.ToProfile(isPrivate);
 					profileParsedAtUtc = stored.ResolvedAtUtc;
 				}
-				else if (this.lodestoneCache.TryGetPinnedProfileSnapshot(pin.LodestoneId) is
-					{ } snapshot)
-				{
-					profile = snapshot.Profile;
-					profileParsedAtUtc = snapshot.ParsedAtUtc;
-				}
 				else
 				{
 					profile = DatabaseOverviewService.BuildReportProfile(pin);

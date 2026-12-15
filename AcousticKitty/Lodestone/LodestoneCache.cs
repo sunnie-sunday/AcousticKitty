@@ -5,10 +5,8 @@
 
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using AcousticKitty.Common;
@@ -53,7 +51,6 @@ public sealed partial class LodestoneCache : IDisposable
 				"\"LodestoneId\" integer not null, \"Name\" varchar collate NOCASE not null, " +
 				"\"HomeWorldId\" integer not null, \"SeenUntil\" integer not null, " +
 				"primary key (\"LodestoneId\", \"Name\", \"HomeWorldId\")) WITHOUT ROWID");
-			this.connection.CreateTable<PinnedProfileRow>();
 			this.connection.Execute(
 				"CREATE INDEX IF NOT EXISTS ResolvedCharacters_LastName " +
 				"ON ResolvedCharacters (substr(Name, instr(Name, ' ') + 1) COLLATE NOCASE)");
@@ -187,52 +184,6 @@ public sealed partial class LodestoneCache : IDisposable
 			this.resolvedCount -= this.connection.Execute(
 				"DELETE FROM ResolvedCharacters WHERE LodestoneId = ?", (long)lodestoneId);
 		}));
-
-	public void SavePinnedProfileSnapshot(ulong lodestoneId, bool isPrivate)
-	{
-		if (this.TryGetById(lodestoneId) is { } entry)
-		{
-			this.SavePinnedProfileSnapshot(
-				lodestoneId, entry.ToProfile(isPrivate), entry.ResolvedAtUtc);
-		}
-	}
-
-	private void SavePinnedProfileSnapshot(
-		ulong lodestoneId, LodestoneProfile profile, DateTime? parsedAtUtc)
-	{
-		if (profile.LodestoneId != lodestoneId)
-		{
-			return;
-		}
-
-		this.Write(() => this.connection.InsertOrReplace(new PinnedProfileRow
-		{
-			Key = lodestoneId.ToString(CultureInfo.InvariantCulture),
-			ProfileJson = JsonSerializer.Serialize(profile),
-			FetchedAtUtc = parsedAtUtc.HasValue ? UtcTimestamp.Format(parsedAtUtc.Value) : null,
-		}));
-	}
-
-	public PinnedProfileSnapshot? TryGetPinnedProfileSnapshot(ulong lodestoneId) =>
-		this.Read<PinnedProfileSnapshot?>(
-			() =>
-			{
-				var row = this.connection.Find<PinnedProfileRow>(
-					lodestoneId.ToString(CultureInfo.InvariantCulture));
-				var profile = row == null
-					? null
-					: JsonSerializer.Deserialize<LodestoneProfile>(row.ProfileJson);
-				if (row == null || profile == null)
-				{
-					return null;
-				}
-
-				var fetchedAtUtc = string.IsNullOrEmpty(row.FetchedAtUtc)
-					? (DateTime?)null
-					: UtcTimestamp.Parse(row.FetchedAtUtc);
-				return new PinnedProfileSnapshot(profile, fetchedAtUtc);
-			},
-			null);
 
 	public IReadOnlyList<OldLodestoneName> GetOldNames(IReadOnlyCollection<ulong> lodestoneIds) =>
 		this.Read<IReadOnlyList<OldLodestoneName>>(
@@ -440,17 +391,6 @@ public sealed partial class LodestoneCache : IDisposable
 		public byte[]? AvatarUrlHash { get; set; }
 
 		public long? FcN { get; set; }
-	}
-
-	[Table("PinnedProfiles")]
-	private sealed class PinnedProfileRow
-	{
-		[PrimaryKey]
-		public string Key { get; set; } = string.Empty;
-
-		public string ProfileJson { get; set; } = string.Empty;
-
-		public string? FetchedAtUtc { get; set; }
 	}
 
 	private sealed class OldNameRow

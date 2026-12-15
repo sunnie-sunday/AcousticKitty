@@ -691,12 +691,6 @@ public sealed partial class NearbyCharactersService : IDisposable
 
 	private void MarkDeleted(KnownCharacter known, ulong lodestoneId)
 	{
-		if (this.echoList.IsPinned(known.Data.ContentId, lodestoneId))
-		{
-			this.lodestoneCache.SavePinnedProfileSnapshot(
-				lodestoneId, known.LookupState == NearbyLookupState.AccessRestricted);
-		}
-
 		this.characterDirectory.SetLookupResult(
 			known.Data.ContentId, lodestoneId, NearbyLookupState.Deleted, null);
 		this.log.Information($"{known.Data.Name} was deleted from The Lodestone ({lodestoneId}).");
