@@ -5,10 +5,12 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Numerics;
+using System.Text.Json;
 using SQLite;
 
 namespace AcousticKitty.Echo;
@@ -19,21 +21,58 @@ internal static class SunnieSundayReport
 
 	public static int Main(string[] args)
 	{
-		if (args.Length != 2)
+		if (args.Length != 3 || string.IsNullOrWhiteSpace(args[2]))
 		{
 			Console.Error.WriteLine(
-				"Usage: SunnieSundayReport <characters directory> <output .db3>");
+				"Usage: SunnieSundayReport <report clone> <output .db3> <report version>");
 			return 2;
 		}
 
-		var rows = Directory.EnumerateFiles(args[0], "*.md")
+		if (SunnieSundayReport.ReadCommitTime(args[0]) is not { } committedAt)
+		{
+			Console.Error.WriteLine(
+				$"SunnieSundayReport: can't read the commit time of {args[0]} with git.");
+			return 1;
+		}
+
+		var charactersDirectory = Path.Combine(args[0], "content", "characters");
+		var rows = Directory.EnumerateFiles(charactersDirectory, "*.md")
 			.Where(path => !Path.GetFileName(path).StartsWith('_'))
 			.Select(SunnieSundayReport.ReadCharacter)
 			.OrderBy(row => row.LodestoneId)
 			.ToList();
-		SunnieSundayReport.Write(rows, args[1]);
-		Console.WriteLine($"SunnieSundayReport: wrote {rows.Count} pin(s) to {args[1]}.");
+		var report = new ReportRow
+		{
+			Version = args[2],
+			CommittedAt = committedAt.ToUnixTimeMilliseconds(),
+		};
+		SunnieSundayReport.Write(rows, report, args[1]);
+		Console.WriteLine(
+			$"SunnieSundayReport: wrote {rows.Count} pin(s) from report {report.Version} " +
+			$"({committedAt.UtcDateTime:yyyy-MM-ddTHH:mm:ssZ}) to {args[1]}.");
 		return 0;
+	}
+
+	private static DateTimeOffset? ReadCommitTime(string clone)
+	{
+		var start = new ProcessStartInfo("git") { RedirectStandardOutput = true };
+		foreach (var argument in new[] { "-C", clone, "log", "-1", "--format=%cI" })
+		{
+			start.ArgumentList.Add(argument);
+		}
+
+		using var git = Process.Start(start);
+		if (git == null)
+		{
+			return null;
+		}
+
+		var output = git.StandardOutput.ReadToEnd().Trim();
+		git.WaitForExit();
+		return git.ExitCode == 0 && DateTimeOffset.TryParse(
+			output, CultureInfo.InvariantCulture, DateTimeStyles.None, out var committedAt)
+			? committedAt
+			: null;
 	}
 
 	private static PinRow ReadCharacter(string path)
@@ -46,10 +85,10 @@ internal static class SunnieSundayReport
 				path,
 				SunnieSundayReport.ReadString(path, fields, "lodestone_id"),
 				"a Lodestone ID"),
-			ContentId =
-				SunnieSundayReport.ReadOptionalString(path, fields, "content_id") is { } contentId
-					? SunnieSundayReport.ReadNumber<long>(path, contentId, "a ContentID")
-					: null,
+			ContentId = SunnieSundayReport.ReadNumber<long>(
+				path,
+				SunnieSundayReport.ReadString(path, fields, "content_id"),
+				"a ContentID"),
 			Name = SunnieSundayReport.ReadString(path, fields, "name"),
 			HomeWorld = SunnieSundayReport.ReadString(path, fields, "world"),
 			AvatarUrlHash = SunnieSundayReport.ReadString(path, fields, "avatar"),
@@ -59,7 +98,47 @@ internal static class SunnieSundayReport
 						path, fcId, "a Free Company ID"))
 					: null,
 			FreeCompanyName = SunnieSundayReport.ReadOptionalString(path, fields, "fc_name"),
+			LodestoneStatus = SunnieSundayReport.ReadStatus(path, fields),
+			Transfers = SunnieSundayReport.ReadList(path, fields, "transfers"),
+			Aka = SunnieSundayReport.ReadList(path, fields, "aka"),
 		};
+	}
+
+	private static PinStatus ReadStatus(string path, IReadOnlyDictionary<string, string> fields) =>
+		SunnieSundayReport.ReadOptionalString(path, fields, "lodestone_status") switch
+		{
+			null => PinStatus.Public,
+			"private" => PinStatus.Private,
+			"deleted" => PinStatus.Deleted,
+			var other => throw new InvalidDataException(
+				$"{path}: '{other}' isn't a lodestone_status (private or deleted)."),
+		};
+
+	private static string? ReadList(
+		string path, IReadOnlyDictionary<string, string> fields, string key)
+	{
+		if (!fields.TryGetValue(key, out var raw))
+		{
+			return null;
+		}
+
+		string[]? items;
+		try
+		{
+			items = JsonSerializer.Deserialize<string[]>(raw);
+		}
+		catch (JsonException)
+		{
+			items = null;
+		}
+
+		if (items == null || items.Any(string.IsNullOrWhiteSpace))
+		{
+			throw new InvalidDataException(
+				$"{path}: '{key}' isn't a list of quoted names, such as [\"A\", \"B\"].");
+		}
+
+		return items.Length == 0 ? null : JsonSerializer.Serialize(items);
 	}
 
 	private static T ReadNumber<T>(string path, string text, string description)
@@ -122,12 +201,14 @@ internal static class SunnieSundayReport
 		return value;
 	}
 
-	private static void Write(IEnumerable<PinRow> rows, string databasePath)
+	private static void Write(IEnumerable<PinRow> rows, ReportRow report, string databasePath)
 	{
 		Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(databasePath))!);
 		File.Delete(databasePath);
 		using var connection = new SQLiteConnection(databasePath);
 		connection.CreateTable<PinRow>();
+		connection.CreateTable<ReportRow>();
 		connection.InsertAll(rows);
+		connection.Insert(report);
 	}
 }

@@ -17,7 +17,7 @@
 			<StaleReportDirectory Remove="@(StaleReportDirectory)" Condition="'%(StaleReportDirectory.Filename)%(StaleReportDirectory.Extension)' == '$(ReportVersion)'" />
 		</ItemGroup>
 		<RemoveDir Directories="@(StaleReportDirectory)" ContinueOnError="WarnAndContinue" />
-		<Exec Command="&quot;$([MSBuild]::ValueOrDefault('$(DOTNET_HOST_PATH)', 'dotnet'))&quot; &quot;@(SunnieSundayReport)&quot; &quot;$(ReportDirectory)\content\characters&quot; &quot;$(EchoListPath)&quot;" />
+		<Exec Command="&quot;$([MSBuild]::ValueOrDefault('$(DOTNET_HOST_PATH)', 'dotnet'))&quot; &quot;@(SunnieSundayReport)&quot; &quot;$(ReportDirectory)&quot; &quot;$(EchoListPath)&quot; &quot;$(ReportVersion)&quot;" />
 		<ItemGroup>
 			<Content Include="$(EchoListPath)" Link="stalkers.db3" CopyToOutputDirectory="PreserveNewest" />
 			<FileWrites Include="$(EchoListPath)" />

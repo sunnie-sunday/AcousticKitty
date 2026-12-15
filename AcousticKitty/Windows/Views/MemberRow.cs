@@ -93,7 +93,8 @@ internal static class MemberRow
 			{
 				ImGui.Spacing();
 				ProfileView.DrawCollapsedBody(
-					row.Profile.Value, row.CharacterData, row.NameHistory, row.ProfileParsedAtUtc);
+					row.Profile.Value, row.CharacterData, row.NameHistory, row.ProfileParsedAtUtc,
+					row.IsPinned ? plugin.EchoList.ReportCommittedAtUtc : null);
 			}
 		}
 

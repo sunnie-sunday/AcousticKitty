@@ -38,6 +38,7 @@ internal static class MigrationRunner
 	[
 		new("0.3.3", "free companies and characters by Lodestone ID",
 			Release_000303.LodestoneCache),
+		new("0.3.4", "pinned profile snapshots dropped", Release_000304.LodestoneCache),
 	];
 
 	private static readonly Migration<ConfigurationTarget>[] ConfigurationMigrations =

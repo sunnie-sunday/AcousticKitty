@@ -5,6 +5,7 @@
 
 using System;
 using AcousticKitty.Lodestone;
+using SQLite;
 
 namespace AcousticKitty.Migrations;
 
@@ -12,6 +13,18 @@ internal static class Release_000304
 {
 	public static string Configuration(ConfigurationTarget target) =>
 		$"{Release_000304.QueueAvatarWorldProbes(target)}; {Release_000304.UseAutoQueues(target)}";
+
+	public static string LodestoneCache(SQLiteConnection connection)
+	{
+		if (connection.GetTableInfo("PinnedProfiles").Count == 0)
+		{
+			return "no pinned profile snapshot table";
+		}
+
+		var snapshots = connection.ExecuteScalar<int>("SELECT COUNT(*) FROM PinnedProfiles");
+		connection.Execute("DROP TABLE PinnedProfiles");
+		return $"{snapshots} pinned profile snapshot(s) dropped";
+	}
 
 	private static string QueueAvatarWorldProbes(ConfigurationTarget target)
 	{

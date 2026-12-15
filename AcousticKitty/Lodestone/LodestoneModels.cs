@@ -5,7 +5,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Text.Json.Serialization;
 using AcousticKitty.Common;
 
 namespace AcousticKitty.Lodestone;
@@ -36,7 +35,6 @@ public sealed record LodestoneProfile
 	public ulong? FreeCompanyId { get; }
 	public string? FreeCompanyName { get; }
 
-	[JsonIgnore]
 	public bool IsFreeCompanyKnown { get; }
 }
 
@@ -103,8 +101,6 @@ public sealed record ResolvedCharacterEntry(
 			this.LodestoneId, this.Name, this.HomeWorldId, this.AvatarUrlHash, isPrivate,
 			this.FreeCompanyId, this.FreeCompanyName);
 }
-
-public sealed record PinnedProfileSnapshot(LodestoneProfile Profile, DateTime? ParsedAtUtc);
 
 public sealed record MemberListEntry(
 	ulong CharacterId,

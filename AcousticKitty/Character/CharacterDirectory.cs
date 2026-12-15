@@ -124,18 +124,19 @@ public sealed partial class CharacterDirectory : IDisposable
 				return;
 			}
 
-			foreach (var other in others)
-			{
-				this.SetLookupResultRow(
-					assigned, other, null, NearbyLookupState.Pending, null, false, nowUtc);
-			}
-
+			this.ReleaseHolders(assigned, others, nowUtc);
 			this.SetLookupResultRow(
 				assigned, contentId, lodestoneId, state, null, clearOverride, dueAtUtc);
 			claimed = true;
 		}));
 		return claimed;
 	}
+
+	public void ReleaseLodestoneId(ulong lodestoneId, ulong exceptContentId, DateTime nowUtc) =>
+		this.WriteAssigning(assigned => this.connection.RunInTransaction(() =>
+			this.ReleaseHolders(
+				assigned, this.FindOtherHolders(lodestoneId, exceptContentId, limit: -1),
+				nowUtc)));
 
 	public DirectoryPages Pages { get; }
 
@@ -303,9 +304,6 @@ public sealed partial class CharacterDirectory : IDisposable
 			.SelectMany(chunk => this.nameHistory.GetNamedWorldsByLodestoneId(chunk))
 			.ToArray();
 
-	public IReadOnlyList<string> GetHistoryWorldNames(ulong contentId) =>
-		this.nameHistory.GetHistoryWorldNames(contentId);
-
 	public IReadOnlyDictionary<ulong, IReadOnlyList<NameHistoryEntry>> GetNameHistories(
 		IEnumerable<ulong> contentIds) =>
 		contentIds
@@ -358,6 +356,16 @@ public sealed partial class CharacterDirectory : IDisposable
 				(long)lodestoneId, (long)contentId, limit)
 			.Select(id => (ulong)id)
 			.ToArray();
+
+	private void ReleaseHolders(
+		List<ulong> assigned, IReadOnlyList<ulong> holders, DateTime nowUtc)
+	{
+		foreach (var holder in holders)
+		{
+			this.SetLookupResultRow(
+				assigned, holder, null, NearbyLookupState.Pending, null, false, nowUtc);
+		}
+	}
 
 	private void SetLookupResultRow(
 		List<ulong> assigned, ulong contentId, ulong? lodestoneId, NearbyLookupState state,

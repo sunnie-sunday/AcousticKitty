@@ -293,41 +293,6 @@ public sealed class AvatarWorldHistoryService(
 		_ = Task.Run(() => this.RunProbesAsync(this.disposalCts.Token));
 	}
 
-	public async Task DiscoverWorldHistoryAsync(
-		ulong contentId,
-		string name,
-		string? avatarUrlHash,
-		string currentWorldName,
-		CancellationToken cancellationToken)
-	{
-		if (string.IsNullOrEmpty(avatarUrlHash))
-		{
-			return;
-		}
-
-		var alreadyOnFile = characterDirectory.GetHistoryWorldNames(contentId).ToHashSet();
-		var candidateWorlds = this.publicWorlds.Value
-			.Where(world => world.Name != currentWorldName && !alreadyOnFile.Contains(world.Name))
-			.ToArray();
-		var listedRequests =
-			AvatarWorldHistoryService.RequestsFor(name, avatarUrlHash, candidateWorlds);
-		var listed = requests.Add(listedRequests, highPriority: false);
-		try
-		{
-			await this.ProbeWorldsAsync(
-					avatarUrlHash, candidateWorlds,
-					world => characterDirectory.RecordNameHistory(
-						contentId, string.Empty, world.Name, DateTime.UtcNow),
-					index => requests.Complete(listed, listedRequests[index]),
-					cancellationToken)
-				.ConfigureAwait(false);
-		}
-		finally
-		{
-			requests.Remove(listed);
-		}
-	}
-
 	public void Dispose()
 	{
 		lodestoneCache.AvatarWorlds.ProbeQueued -= this.Wake;

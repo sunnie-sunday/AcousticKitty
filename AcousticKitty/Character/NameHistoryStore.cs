@@ -61,12 +61,6 @@ internal sealed partial class NameHistoryStore
 			}
 		});
 
-	public IReadOnlyList<string> GetHistoryWorldNames(ulong contentId) =>
-		this.Read<IReadOnlyList<string>>(
-			() => this.connection.QueryScalars<string>(
-				"SELECT HomeWorldName FROM NameHistory WHERE ContentId = ?", (long)contentId),
-			Array.Empty<string>());
-
 	public IReadOnlyList<(ulong ContentId, NameHistoryEntry Entry)> GetNameHistories(
 		IReadOnlyList<long> contentIds) =>
 		this.Read<IReadOnlyList<(ulong ContentId, NameHistoryEntry Entry)>>(

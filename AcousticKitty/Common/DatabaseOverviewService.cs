@@ -41,8 +41,7 @@ public sealed class DatabaseOverviewService
 		this.dataManager = dataManager;
 		this.playerState = playerState;
 		this.pinnedLodestoneIds = echoList.All.Select(pin => pin.LodestoneId).ToHashSet();
-		var pinnedContentIds =
-			echoList.All.Select(pin => pin.ContentId).OfType<ulong>().ToHashSet();
+		var pinnedContentIds = echoList.All.Select(pin => pin.ContentId).ToHashSet();
 		this.matchedTier = new DirectoryTier(
 			[
 				NearbyLookupState.Found, NearbyLookupState.AccessRestricted,
@@ -158,8 +157,7 @@ public sealed class DatabaseOverviewService
 
 		var unlinkedPins = this.echoList.All
 			.Where(pin =>
-				(pin.ContentId is not { } contentId ||
-					this.characterDirectory.TryGetByContentId(contentId) == null) &&
+				this.characterDirectory.TryGetByContentId(pin.ContentId) == null &&
 				this.characterDirectory.TryGetByLodestoneId(pin.LodestoneId) == null)
 			.Select(pin => pin.LodestoneId);
 		var pinsWithRow = this.lodestoneCache.GetResolvedForLodestoneIds(unlinkedPins).Count;
@@ -171,16 +169,14 @@ public sealed class DatabaseOverviewService
 	{
 		var pins = this.echoList.All
 			.Select(pin => (Pin: pin, Known:
-				(pin.ContentId is { } contentId
-					? this.characterDirectory.TryGetByContentId(contentId)
-					: null)
-				?? this.characterDirectory.TryGetByLodestoneId(pin.LodestoneId)))
+				this.characterDirectory.TryGetByContentId(pin.ContentId) ??
+				this.characterDirectory.TryGetByLodestoneId(pin.LodestoneId)))
 			.ToList();
 		var storedById = this.lodestoneCache
 			.GetResolvedForLodestoneIds(pins.Select(row => row.Pin.LodestoneId))
 			.ToDictionary(stored => stored.LodestoneId);
 		var history = this.HistoryLookup(
-			pins.Select(row => row.Known).OfType<KnownCharacter>(),
+			pins.Select(row => row.Known?.Data.ContentId ?? row.Pin.ContentId),
 			pins.Select(row => row.Pin.LodestoneId));
 
 		return pins
@@ -189,19 +185,14 @@ public sealed class DatabaseOverviewService
 			.Select(row =>
 			{
 				var (pin, known) = row;
-				var isPrivate = known is { LookupState: NearbyLookupState.AccessRestricted };
+				var isPrivate = pin.LodestoneStatus == PinStatus.Private;
 				LodestoneProfile profile;
 				DateTime? profileParsedAtUtc;
 				if (storedById.GetValueOrDefault(pin.LodestoneId) is { } stored)
 				{
 					profile = stored.ToProfile(isPrivate);
-					profileParsedAtUtc = stored.ResolvedAtUtc;
-				}
-				else if (this.lodestoneCache.TryGetPinnedProfileSnapshot(pin.LodestoneId) is
-					{ } snapshot)
-				{
-					profile = snapshot.Profile;
-					profileParsedAtUtc = snapshot.ParsedAtUtc;
+					profileParsedAtUtc =
+						this.echoList.ParsedAtUtc(stored.LodestoneId, stored.ResolvedAtUtc);
 				}
 				else
 				{
@@ -214,7 +205,8 @@ public sealed class DatabaseOverviewService
 					known?.Data.Name ?? profile.Name,
 					known?.Data.HomeWorldId ?? profile.HomeWorldId, true,
 					new Lazy<LodestoneProfile>(() => profile), profileParsedAtUtc, known,
-					profile.AvatarUrlHash, history.For(known, pin.LodestoneId, profile),
+					profile.AvatarUrlHash,
+					history.For(known, pin.LodestoneId, profile, pin.ContentId),
 					isConflicted: known is { LookupState: NearbyLookupState.Transferred });
 			}).ToArray();
 	}
@@ -224,7 +216,7 @@ public sealed class DatabaseOverviewService
 		var ids = rows.Select(known => known.LodestoneId!.Value).ToArray();
 		var storedById = this.lodestoneCache.GetResolvedForLodestoneIds(ids)
 			.ToDictionary(stored => stored.LodestoneId);
-		var history = this.HistoryLookup(rows, ids);
+		var history = this.HistoryLookup(rows.Select(known => known.Data.ContentId), ids);
 
 		return rows
 			.Select(known =>
@@ -253,7 +245,8 @@ public sealed class DatabaseOverviewService
 			.ToDictionary(
 				group => group.Key,
 				group => group.MaxBy(stored => stored.ResolvedAtUtc)!.AvatarUrlHash);
-		var history = this.HistoryLookup(rows, Array.Empty<ulong>());
+		var history = this.HistoryLookup(
+			rows.Select(known => known.Data.ContentId), Array.Empty<ulong>());
 
 		return rows
 			.Select(known => this.Entry(
@@ -269,7 +262,7 @@ public sealed class DatabaseOverviewService
 		IReadOnlyList<ResolvedCharacterEntry> rows)
 	{
 		var history = this.HistoryLookup(
-			Array.Empty<KnownCharacter>(), rows.Select(stored => stored.LodestoneId));
+			Array.Empty<ulong>(), rows.Select(stored => stored.LodestoneId));
 		return rows
 			.Select(stored =>
 			{
@@ -284,9 +277,10 @@ public sealed class DatabaseOverviewService
 	}
 
 	private NameHistoryLookup HistoryLookup(
-		IEnumerable<KnownCharacter> known, IEnumerable<ulong> lodestoneIds) =>
+		IEnumerable<ulong> contentIds, IEnumerable<ulong> lodestoneIds) =>
 		NameHistoryLookup.Load(
-			this.characterDirectory, this.lodestoneCache, this.dataManager, known, lodestoneIds);
+			this.characterDirectory, this.lodestoneCache, this.dataManager, contentIds,
+			lodestoneIds);
 
 	private DatabaseEntryViewModel Entry(
 		string rowKey,
@@ -314,5 +308,6 @@ public sealed class DatabaseOverviewService
 	private static LodestoneProfile BuildReportProfile(PinnedCharacter pin) =>
 		new(
 			pin.LodestoneId, pin.Name, pin.HomeWorldId, pin.AvatarUrlHash,
-			isPartiallyPrivate: false, pin.FreeCompanyId, pin.FreeCompanyName);
+			isPartiallyPrivate: pin.LodestoneStatus == PinStatus.Private, pin.FreeCompanyId,
+			pin.FreeCompanyName);
 }
