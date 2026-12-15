@@ -176,7 +176,7 @@ public sealed class DatabaseOverviewService
 			.GetResolvedForLodestoneIds(pins.Select(row => row.Pin.LodestoneId))
 			.ToDictionary(stored => stored.LodestoneId);
 		var history = this.HistoryLookup(
-			pins.Select(row => row.Known).OfType<KnownCharacter>(),
+			pins.Select(row => row.Known?.Data.ContentId ?? row.Pin.ContentId),
 			pins.Select(row => row.Pin.LodestoneId));
 
 		return pins
@@ -210,7 +210,8 @@ public sealed class DatabaseOverviewService
 					known?.Data.Name ?? profile.Name,
 					known?.Data.HomeWorldId ?? profile.HomeWorldId, true,
 					new Lazy<LodestoneProfile>(() => profile), profileParsedAtUtc, known,
-					profile.AvatarUrlHash, history.For(known, pin.LodestoneId, profile),
+					profile.AvatarUrlHash,
+					history.For(known, pin.LodestoneId, profile, pin.ContentId),
 					isConflicted: known is { LookupState: NearbyLookupState.Transferred });
 			}).ToArray();
 	}
@@ -220,7 +221,7 @@ public sealed class DatabaseOverviewService
 		var ids = rows.Select(known => known.LodestoneId!.Value).ToArray();
 		var storedById = this.lodestoneCache.GetResolvedForLodestoneIds(ids)
 			.ToDictionary(stored => stored.LodestoneId);
-		var history = this.HistoryLookup(rows, ids);
+		var history = this.HistoryLookup(rows.Select(known => known.Data.ContentId), ids);
 
 		return rows
 			.Select(known =>
@@ -249,7 +250,8 @@ public sealed class DatabaseOverviewService
 			.ToDictionary(
 				group => group.Key,
 				group => group.MaxBy(stored => stored.ResolvedAtUtc)!.AvatarUrlHash);
-		var history = this.HistoryLookup(rows, Array.Empty<ulong>());
+		var history = this.HistoryLookup(
+			rows.Select(known => known.Data.ContentId), Array.Empty<ulong>());
 
 		return rows
 			.Select(known => this.Entry(
@@ -265,7 +267,7 @@ public sealed class DatabaseOverviewService
 		IReadOnlyList<ResolvedCharacterEntry> rows)
 	{
 		var history = this.HistoryLookup(
-			Array.Empty<KnownCharacter>(), rows.Select(stored => stored.LodestoneId));
+			Array.Empty<ulong>(), rows.Select(stored => stored.LodestoneId));
 		return rows
 			.Select(stored =>
 			{
@@ -280,9 +282,10 @@ public sealed class DatabaseOverviewService
 	}
 
 	private NameHistoryLookup HistoryLookup(
-		IEnumerable<KnownCharacter> known, IEnumerable<ulong> lodestoneIds) =>
+		IEnumerable<ulong> contentIds, IEnumerable<ulong> lodestoneIds) =>
 		NameHistoryLookup.Load(
-			this.characterDirectory, this.lodestoneCache, this.dataManager, known, lodestoneIds);
+			this.characterDirectory, this.lodestoneCache, this.dataManager, contentIds,
+			lodestoneIds);
 
 	private DatabaseEntryViewModel Entry(
 		string rowKey,

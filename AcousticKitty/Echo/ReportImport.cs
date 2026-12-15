@@ -4,7 +4,10 @@
 // SPDX-FileContributor: Contributions by /xivg/
 
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using AcousticKitty.Character;
+using AcousticKitty.Common;
 using AcousticKitty.Lodestone;
 using Dalamud.Plugin.Services;
 
@@ -33,6 +36,7 @@ public sealed class ReportImport(
 			{
 				this.RenameIfSeenBefore(pin, committedAtUtc);
 				this.ResolvePin(pin);
+				this.ImportHistory(pin, committedAtUtc);
 			}
 
 			configuration.ReportAppliedFor = version;
@@ -89,6 +93,41 @@ public sealed class ReportImport(
 			pin.Name, pin.HomeWorldId, pin.LodestoneId);
 		characterDirectory.UpdateNameWorld(pin.ContentId, pin.Name, pin.HomeWorldId);
 	}
+
+	private void ImportHistory(PinnedCharacter pin, DateTime committedAtUtc)
+	{
+		var history = characterDirectory.GetNameHistories([pin.ContentId])
+			.GetValueOrDefault(pin.ContentId) ?? Array.Empty<NameHistoryEntry>();
+		var listedWorlds = history
+			.Select(entry => entry.HomeWorldName)
+			.Append(this.WorldName(pin.HomeWorldId))
+			.ToHashSet(StringComparer.OrdinalIgnoreCase);
+		foreach (var worldName in pin.TransferWorldIds.Select(this.WorldName))
+		{
+			if (listedWorlds.Add(worldName))
+			{
+				characterDirectory.RecordNameHistory(
+					pin.ContentId, string.Empty, worldName, committedAtUtc);
+			}
+		}
+
+		var listedNames = history
+			.Select(entry => $"{entry.Name}@{entry.HomeWorldName}")
+			.Append($"{pin.Name}@{this.WorldName(pin.HomeWorldId)}")
+			.ToHashSet(StringComparer.OrdinalIgnoreCase);
+		foreach (var pastName in pin.PastNames)
+		{
+			var worldName = this.WorldName(pastName.HomeWorldId);
+			if (listedNames.Add($"{pastName.Name}@{worldName}"))
+			{
+				characterDirectory.RecordNameHistory(
+					pin.ContentId, pastName.Name, worldName, committedAtUtc);
+			}
+		}
+	}
+
+	private string WorldName(uint homeWorldId) =>
+		GameDataResolver.ResolveWorldName(dataManager, homeWorldId);
 
 	private void RecordFreeCompanyTag(KnownCharacter row, PinnedCharacter pin)
 	{

@@ -35,24 +35,23 @@ internal sealed class NameHistoryLookup
 		CharacterDirectory characterDirectory,
 		LodestoneCache lodestoneCache,
 		IDataManager dataManager,
-		IEnumerable<KnownCharacter> known,
+		IEnumerable<ulong> contentIds,
 		IEnumerable<ulong> lodestoneIds)
 	{
 		var ids = lodestoneIds.Distinct().ToArray();
 		return new(
 			dataManager,
-			characterDirectory.GetNameHistories(
-				known.Select(character => character.Data.ContentId)),
+			characterDirectory.GetNameHistories(contentIds),
 			lodestoneCache.GetOldNames(ids).ToLookup(name => name.LodestoneId),
 			lodestoneCache.AvatarWorlds.GetWorlds(ids).ToLookup(world => world.LodestoneId));
 	}
 
 	public IReadOnlyList<NameHistoryEntry>? For(
-		KnownCharacter? character, ulong? lodestoneId, LodestoneProfile? profile)
+		KnownCharacter? character, ulong? lodestoneId, LodestoneProfile? profile,
+		ulong? contentId = null)
 	{
-		var entries = (character != null
-				? this.inGame.GetValueOrDefault(character.Data.ContentId)
-				: null)
+		var historyContentId = character?.Data.ContentId ?? contentId;
+		var entries = (historyContentId is { } key ? this.inGame.GetValueOrDefault(key) : null)
 			?? Array.Empty<NameHistoryEntry>();
 		var shown = new List<(string Name, string World)>();
 		if (character != null)

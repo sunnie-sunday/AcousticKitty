@@ -253,7 +253,8 @@ public sealed partial class NearbyCharactersService
 			.OfType<KnownCharacter>()
 			.ToArray();
 		var history = NameHistoryLookup.Load(
-			this.characterDirectory, this.lodestoneCache, this.dataManager, importedKnown,
+			this.characterDirectory, this.lodestoneCache, this.dataManager,
+			importedKnown.Select(known => known.Data.ContentId),
 			importedKnown.Select(known => known.LodestoneId).OfType<ulong>());
 		var importedViewModels = new List<NearbyMemberViewModel>(importedKnown.Length);
 		foreach (var known in importedKnown)

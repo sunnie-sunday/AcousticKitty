@@ -447,7 +447,8 @@ public sealed class GroupSearchService(
 	private NameHistoryLookup LoadNameHistory(IReadOnlyCollection<GroupMemberViewModel> members) =>
 		NameHistoryLookup.Load(
 			characterDirectory, lodestoneCache, dataManager,
-			members.Select(member => member.KnownCharacter).OfType<KnownCharacter>(),
+			members.Select(member => member.KnownCharacter).OfType<KnownCharacter>()
+				.Select(known => known.Data.ContentId),
 			members.Select(member => member.Entry.CharacterId));
 
 	private string? OwnNameWorldKey() =>

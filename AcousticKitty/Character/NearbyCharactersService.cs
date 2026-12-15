@@ -39,7 +39,6 @@ public sealed partial class NearbyCharactersService : IDisposable
 	private readonly EchoList echoList;
 	private readonly CharacterDirectory characterDirectory;
 	private readonly Configuration configuration;
-	private readonly AvatarWorldHistoryService avatarWorldHistory;
 	private readonly GroupSearchService groupSearch;
 	private readonly FreeCompanyStore freeCompanies;
 	private readonly ReportImport reportImport;
@@ -76,7 +75,6 @@ public sealed partial class NearbyCharactersService : IDisposable
 		EchoList echoList,
 		CharacterDirectory characterDirectory,
 		Configuration configuration,
-		AvatarWorldHistoryService avatarWorldHistory,
 		GroupSearchService groupSearch,
 		FreeCompanyStore freeCompanies,
 		ReportImport reportImport,
@@ -95,7 +93,6 @@ public sealed partial class NearbyCharactersService : IDisposable
 		this.echoList = echoList;
 		this.characterDirectory = characterDirectory;
 		this.configuration = configuration;
-		this.avatarWorldHistory = avatarWorldHistory;
 		this.groupSearch = groupSearch;
 		this.freeCompanies = freeCompanies;
 		this.reportImport = reportImport;
@@ -264,7 +261,8 @@ public sealed partial class NearbyCharactersService : IDisposable
 			.OfType<KnownCharacter>()
 			.ToArray();
 		var history = NameHistoryLookup.Load(
-			this.characterDirectory, this.lodestoneCache, this.dataManager, nearbyKnown,
+			this.characterDirectory, this.lodestoneCache, this.dataManager,
+			nearbyKnown.Select(known => known.Data.ContentId),
 			nearbyKnown.Select(known => known.LodestoneId).OfType<ulong>());
 		var liveList = new List<NearbyMemberViewModel>(nearbyKnown.Length);
 		foreach (var known in nearbyKnown)
@@ -601,14 +599,6 @@ public sealed partial class NearbyCharactersService : IDisposable
 			{
 				this.CheckUnseenFreeCompany(lodestoneId.Value);
 			}
-
-			if (this.echoList.IsPinned(contentId, lodestoneId) &&
-				this.lodestoneCache.TryGetById(lodestoneId.Value) is { } stored)
-			{
-				_ = this.DiscoverPinnedWorldHistoryAsync(
-					contentId, stored.Name, stored.AvatarUrlHash,
-					GameDataResolver.ResolveWorldName(this.dataManager, stored.HomeWorldId));
-			}
 		}
 		catch (LodestoneNotFoundException)
 		{
@@ -719,26 +709,6 @@ public sealed partial class NearbyCharactersService : IDisposable
 				{ LookupState: NearbyLookupState.Pending })
 		{
 			this.reportImport.ResolvePin(pin);
-		}
-	}
-
-	private async Task DiscoverPinnedWorldHistoryAsync(
-		ulong contentId, string name, string? avatarUrlHash, string worldName)
-	{
-		try
-		{
-			await this.avatarWorldHistory
-				.DiscoverWorldHistoryAsync(
-					contentId, name, avatarUrlHash, worldName, this.disposalCts.Token)
-				.ConfigureAwait(false);
-		}
-		catch (OperationCanceledException)
-		{
-		}
-		catch (Exception ex)
-		{
-			this.log.Warning(
-				$"Failed to discover a pinned character's world history: {ex.GetType()}: {ex.Message}");
 		}
 	}
 
