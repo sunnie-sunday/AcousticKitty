@@ -27,7 +27,7 @@ internal sealed class NearbyTab(Plugin plugin, FileDialogManager fileDialogManag
 
 	private IReadOnlyList<NearbyMemberViewModel>? countedDisplayed;
 	private IReadOnlyList<NearbyMemberViewModel>? countedLive;
-	private string resumeLabel = "Resume";
+	private string resumeLabel = "Resume view";
 
 	private string nameFilter = string.Empty;
 	private readonly FilterCache<NearbyMemberViewModel> filterCache = new();
@@ -87,14 +87,14 @@ internal sealed class NearbyTab(Plugin plugin, FileDialogManager fileDialogManag
 
 	private void DrawFilterAndPause(NearbyCharactersService nearby)
 	{
-		var label = this.isPaused ? this.ResumeLabel(nearby.CurrentlyNearby) : "Pause";
+		var label = this.isPaused ? this.ResumeLabel(nearby.CurrentlyNearby) : "Pause view";
 		FilterAndButtonsRow.Draw(
 			ref this.nameFilter,
 			onFilterChanged: null,
 			button: (label, true, () => this.isPaused = !this.isPaused),
 			idSuffix: "NearbyPause",
 			busyMessage: this.isImporting ? "Importing..." : null,
-			extraButton: ("Import", this.OnImportClicked));
+			extraButton: ("Import from file", this.OnImportClicked));
 	}
 
 	private string ResumeLabel(IReadOnlyList<NearbyMemberViewModel> live)
@@ -120,7 +120,9 @@ internal sealed class NearbyTab(Plugin plugin, FileDialogManager fileDialogManag
 
 		this.countedDisplayed = this.displayedMembers;
 		this.countedLive = live;
-		this.resumeLabel = waiting.Count == 0 ? "Resume" : $"Resume ({string.Join(", ", waiting)})";
+		this.resumeLabel = waiting.Count == 0
+			? "Resume view"
+			: $"Resume view ({string.Join(", ", waiting)})";
 		return this.resumeLabel;
 	}
 
