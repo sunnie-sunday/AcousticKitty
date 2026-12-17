@@ -22,7 +22,7 @@ namespace AcousticKitty.Character;
 
 public sealed partial class NearbyCharactersService : IDisposable
 {
-	private static readonly TimeSpan RefreshInterval = TimeSpan.FromSeconds(30);
+	private static readonly TimeSpan RefreshInterval = TimeSpan.FromSeconds(10);
 	private static readonly TimeSpan PresenceInterval = TimeSpan.FromMilliseconds(250);
 	private static readonly TimeSpan FlushInterval = TimeSpan.FromSeconds(1);
 	private static readonly TimeSpan UnloadWriteTimeout = TimeSpan.FromSeconds(5);
@@ -60,8 +60,8 @@ public sealed partial class NearbyCharactersService : IDisposable
 	private uint refreshedTerritoryId;
 	private Dictionary<ulong, int> inRange = new();
 	private Dictionary<ulong, int> presentNow = new();
-	private List<ulong> inRangeOrder = new();
-	private List<ulong> presentOrder = new();
+	private List<(ulong ContentId, byte Distance)> inRangeOrder = new();
+	private List<(ulong ContentId, byte Distance)> presentOrder = new();
 	private volatile bool isNearbyStale;
 	private Task processing = Task.CompletedTask;
 	private DateTime lastQueueRebuildUtc = DateTime.MinValue;
@@ -277,7 +277,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 			}
 
 			this.presentNow[contentId] = seenFingerprint;
-			this.presentOrder.Add(contentId);
+			this.presentOrder.Add((contentId, character.CurrentDistance));
 		}
 
 		foreach (var contentId in this.inRange.Keys)
@@ -384,12 +384,13 @@ public sealed partial class NearbyCharactersService : IDisposable
 	private async Task ProcessScanAsync(
 		IReadOnlyList<(PlayerLocalData Data, DateTime SeenUtc)> sightings,
 		IReadOnlyList<(ulong ContentId, DateTime LastSeenUtc)> departures,
-		IReadOnlyList<ulong> nearbyIds, DateTime scanUtc, bool isRefresh)
+		IReadOnlyList<(ulong ContentId, byte Distance)> nearby, DateTime scanUtc,
+		bool isRefresh)
 	{
 		try
 		{
 			await Task.Run(
-					() => this.ProcessScan(sightings, departures, nearbyIds, scanUtc, isRefresh),
+					() => this.ProcessScan(sightings, departures, nearby, scanUtc, isRefresh),
 					this.disposalCts.Token)
 				.ConfigureAwait(false);
 		}
@@ -405,13 +406,14 @@ public sealed partial class NearbyCharactersService : IDisposable
 	private void ProcessScan(
 		IReadOnlyList<(PlayerLocalData Data, DateTime SeenUtc)> sightings,
 		IReadOnlyList<(ulong ContentId, DateTime LastSeenUtc)> departures,
-		IReadOnlyList<ulong> nearbyIds, DateTime scanUtc, bool isRefresh)
+		IReadOnlyList<(ulong ContentId, byte Distance)> nearby, DateTime scanUtc,
+		bool isRefresh)
 	{
 		this.WriteSightings(sightings, departures);
 		this.characterDirectory.PromoteMatureConflictHolds(scanUtc);
 		var stopwatch = Stopwatch.StartNew();
-		this.RebuildNearby(nearbyIds);
-		var listed = $"listed {nearbyIds.Count} nearby in {stopwatch.ElapsedMilliseconds} ms";
+		this.RebuildNearby(nearby);
+		var listed = $"listed {nearby.Count} nearby in {stopwatch.ElapsedMilliseconds} ms";
 		if (isRefresh)
 		{
 			var gone = sightings.Count(sighting => sighting.SeenUtc != scanUtc);
@@ -457,10 +459,11 @@ public sealed partial class NearbyCharactersService : IDisposable
 		this.characterDirectory.RecordDepartures(departures);
 	}
 
-	private void RebuildNearby(IReadOnlyList<ulong> nearbyIds)
+	private void RebuildNearby(IReadOnlyList<(ulong ContentId, byte Distance)> nearby)
 	{
-		var nearbyKnown = nearbyIds
-			.Select(this.characterDirectory.TryGetByContentId)
+		var nearbyKnown = nearby
+			.OrderBy(member => member.Distance)
+			.Select(member => this.characterDirectory.TryGetByContentId(member.ContentId))
 			.OfType<KnownCharacter>()
 			.ToArray();
 		var history = NameHistoryLookup.Load(
