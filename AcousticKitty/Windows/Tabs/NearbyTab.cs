@@ -161,7 +161,8 @@ internal sealed class NearbyTab(Plugin plugin, FileDialogManager fileDialogManag
 			}
 
 			this.importValidationError = null;
-			this.importedMembers = plugin.NearbyCharactersService.ImportSnapshots(imported);
+			var members = plugin.NearbyCharactersService.ImportSnapshots(imported);
+			Volatile.Write(ref this.importedMembers, members);
 		}
 		catch (PcsFileException ex)
 		{
