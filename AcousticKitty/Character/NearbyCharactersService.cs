@@ -259,14 +259,6 @@ public sealed partial class NearbyCharactersService : IDisposable
 				var data = NearbyCharactersService.SnapshotCharacter(character, territoryId);
 				if (data != null)
 				{
-					if (wasInRange)
-					{
-						this.log.Verbose(
-							$"Nearby change: {data.Name}, job {data.JobId} level {data.Level}, " +
-							$"FC tag {data.FreeCompanyTag ?? "none"}, title {data.TitleId}, " +
-							$"world {data.CurrentWorldId}.");
-					}
-
 					this.pendingSightings.Add((data, nowUtc));
 					seenFingerprint = fingerprint;
 				}
@@ -333,7 +325,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 		this.pendingSightings.Clear();
 		this.pendingDepartures.Clear();
 		this.processing = this.ProcessScanAsync(
-			sightings, departures, this.inRangeOrder.ToArray(), nowUtc, isRefresh: false);
+			sightings, departures, this.inRangeOrder.ToArray(), nowUtc);
 	}
 
 	private void RefreshAll(uint localEntityId, uint territoryId, DateTime refreshUtc)
@@ -364,7 +356,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 		this.pendingDepartures.Clear();
 		this.isNearbyStale = false;
 		this.processing = this.ProcessScanAsync(
-			snapshots, departures, this.inRangeOrder.ToArray(), refreshUtc, isRefresh: true);
+			snapshots, departures, this.inRangeOrder.ToArray(), refreshUtc);
 	}
 
 	private void WriteRemaining()
@@ -384,13 +376,12 @@ public sealed partial class NearbyCharactersService : IDisposable
 	private async Task ProcessScanAsync(
 		IReadOnlyList<(PlayerLocalData Data, DateTime SeenUtc)> sightings,
 		IReadOnlyList<(ulong ContentId, DateTime LastSeenUtc)> departures,
-		IReadOnlyList<(ulong ContentId, byte Distance)> nearby, DateTime scanUtc,
-		bool isRefresh)
+		IReadOnlyList<(ulong ContentId, byte Distance)> nearby, DateTime scanUtc)
 	{
 		try
 		{
 			await Task.Run(
-					() => this.ProcessScan(sightings, departures, nearby, scanUtc, isRefresh),
+					() => this.ProcessScan(sightings, departures, nearby, scanUtc),
 					this.disposalCts.Token)
 				.ConfigureAwait(false);
 		}
@@ -406,28 +397,11 @@ public sealed partial class NearbyCharactersService : IDisposable
 	private void ProcessScan(
 		IReadOnlyList<(PlayerLocalData Data, DateTime SeenUtc)> sightings,
 		IReadOnlyList<(ulong ContentId, DateTime LastSeenUtc)> departures,
-		IReadOnlyList<(ulong ContentId, byte Distance)> nearby, DateTime scanUtc,
-		bool isRefresh)
+		IReadOnlyList<(ulong ContentId, byte Distance)> nearby, DateTime scanUtc)
 	{
 		this.WriteSightings(sightings, departures);
 		this.characterDirectory.PromoteMatureConflictHolds(scanUtc);
-		var stopwatch = Stopwatch.StartNew();
 		this.RebuildNearby(nearby);
-		var listed = $"listed {nearby.Count} nearby in {stopwatch.ElapsedMilliseconds} ms";
-		if (isRefresh)
-		{
-			var gone = sightings.Count(sighting => sighting.SeenUtc != scanUtc);
-			this.log.Verbose(
-				$"Refreshed {sightings.Count - gone} sighting(s), wrote {gone} gone before the " +
-				$"refresh, {listed}.");
-		}
-		else
-		{
-			this.log.Verbose(
-				$"Wrote {sightings.Count} sighting(s) and {departures.Count} departure(s) " +
-				$"between nearby refreshes, {listed}.");
-		}
-
 		this.RebuildQueueSnapshot();
 
 		if (this.configuration.NearbySearchMode == QueueMode.Auto)
