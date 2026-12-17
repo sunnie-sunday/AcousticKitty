@@ -22,9 +22,10 @@ namespace AcousticKitty.Character;
 
 public sealed partial class NearbyCharactersService : IDisposable
 {
-	private static readonly TimeSpan ScanInterval = TimeSpan.FromSeconds(10);
+	private static readonly TimeSpan RefreshInterval = TimeSpan.FromSeconds(30);
 	private static readonly TimeSpan PresenceInterval = TimeSpan.FromMilliseconds(250);
-	private static readonly TimeSpan ArrivalFlushInterval = TimeSpan.FromSeconds(1);
+	private static readonly TimeSpan FlushInterval = TimeSpan.FromSeconds(1);
+	private static readonly TimeSpan UnloadWriteTimeout = TimeSpan.FromSeconds(5);
 	private static readonly TimeSpan QueueRebuildInterval = TimeSpan.FromSeconds(1);
 	private static readonly TimeSpan NoWorkPollInterval = TimeSpan.FromSeconds(1);
 
@@ -49,17 +50,20 @@ public sealed partial class NearbyCharactersService : IDisposable
 	private readonly IPluginLog log;
 	private readonly CancellationTokenSource disposalCts = new();
 
-	private readonly List<(PlayerLocalData Data, DateTime SeenUtc)> pendingArrivals = new();
+	private readonly List<(PlayerLocalData Data, DateTime SeenUtc)> pendingSightings = new();
+	private readonly List<(ulong ContentId, DateTime LastSeenUtc)> pendingDepartures = new();
 
-	private DateTime lastScanUtc = DateTime.MinValue;
+	private DateTime lastRefreshUtc = DateTime.MinValue;
 	private DateTime lastPresenceCheckUtc = DateTime.MinValue;
-	private DateTime lastArrivalFlushUtc = DateTime.MinValue;
-	private HashSet<ulong> inRange = new();
-	private HashSet<ulong> presentNow = new();
+	private DateTime lastFlushUtc = DateTime.MinValue;
+	private DateTime presenceSeenUtc = DateTime.MinValue;
+	private uint refreshedTerritoryId;
+	private Dictionary<ulong, int> inRange = new();
+	private Dictionary<ulong, int> presentNow = new();
+	private Task processing = Task.CompletedTask;
 	private DateTime lastQueueRebuildUtc = DateTime.MinValue;
 	private int queueRebuildInFlight;
 	private int drainingFlag;
-	private volatile bool isProcessingScan;
 	private CancellationTokenSource? drainStopCts;
 
 	private ulong activeContentIdOrZero;
@@ -171,6 +175,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 	{
 		this.framework.Update -= this.OnFrameworkUpdate;
 		this.clientState.Logout -= this.OnLogout;
+		this.WriteRemaining();
 		this.disposalCts.Cancel();
 	}
 
@@ -181,13 +186,15 @@ public sealed partial class NearbyCharactersService : IDisposable
 	private void OnLogout(int type, int code)
 	{
 		this.currentlyNearby = Array.Empty<NearbyMemberViewModel>();
-		this.ForgetPresence();
+		this.DepartAll();
 	}
 
 	private void OnFrameworkUpdate(IFramework unused)
 	{
+		var now = DateTime.UtcNow;
 		if (!this.playerState.IsLoaded || this.objectTable.LocalPlayer is not { } localPlayer)
 		{
+			this.FlushIfDue(now);
 			return;
 		}
 
@@ -195,11 +202,11 @@ public sealed partial class NearbyCharactersService : IDisposable
 		if (this.condition[ConditionFlag.DutyRecorderPlayback])
 		{
 			this.currentlyNearby = Array.Empty<NearbyMemberViewModel>();
-			this.ForgetPresence();
+			this.DepartAll();
+			this.FlushIfDue(now);
 			return;
 		}
 
-		var now = DateTime.UtcNow;
 		var territoryId = this.clientState.TerritoryType;
 		if (now - this.lastPresenceCheckUtc >= PresenceInterval)
 		{
@@ -207,25 +214,22 @@ public sealed partial class NearbyCharactersService : IDisposable
 			this.CheckPresence(localPlayer.EntityId, territoryId, now);
 		}
 
-		if (this.isProcessingScan)
+		if (!this.processing.IsCompleted)
 		{
 			return;
 		}
 
-		if (now - this.lastScanUtc >= ScanInterval)
+		if (now - this.lastRefreshUtc >= RefreshInterval ||
+			territoryId != this.refreshedTerritoryId)
 		{
-			this.lastScanUtc = now;
-			this.lastArrivalFlushUtc = now;
-			this.ScanAll(localPlayer.EntityId, territoryId, now);
+			this.lastRefreshUtc = now;
+			this.lastFlushUtc = now;
+			this.refreshedTerritoryId = territoryId;
+			this.RefreshAll(localPlayer.EntityId, territoryId, now);
 		}
-		else if (this.pendingArrivals.Count > 0 &&
-			now - this.lastArrivalFlushUtc >= ArrivalFlushInterval)
+		else
 		{
-			this.lastArrivalFlushUtc = now;
-			var arrivals = this.pendingArrivals.ToArray();
-			this.pendingArrivals.Clear();
-			this.isProcessingScan = true;
-			_ = this.ProcessScanAsync(arrivals, now, rebuildsNearby: false);
+			this.FlushIfDue(now);
 		}
 	}
 
@@ -241,36 +245,92 @@ public sealed partial class NearbyCharactersService : IDisposable
 				continue;
 			}
 
-			var contentId = ((NativeCharacter*)character.Address)->ContentId;
+			var native = (NativeCharacter*)character.Address;
+			var contentId = native->ContentId;
 			if (contentId == 0)
 			{
 				continue;
 			}
 
-			if (!this.inRange.Contains(contentId))
+			var fingerprint = NearbyCharactersService.Fingerprint(native);
+			var wasInRange = this.inRange.TryGetValue(contentId, out var seenFingerprint);
+			if (!wasInRange || seenFingerprint != fingerprint)
 			{
 				var data = NearbyCharactersService.SnapshotCharacter(character, territoryId);
-				if (data == null)
+				if (data != null)
+				{
+					if (wasInRange)
+					{
+						this.log.Verbose(
+							$"Nearby change: {data.Name}, job {data.JobId} level {data.Level}, " +
+							$"FC tag {data.FreeCompanyTag ?? "none"}, title {data.TitleId}, " +
+							$"world {data.CurrentWorldId}.");
+					}
+
+					this.pendingSightings.Add((data, nowUtc));
+					seenFingerprint = fingerprint;
+				}
+				else if (!wasInRange)
 				{
 					continue;
 				}
-
-				this.pendingArrivals.Add((data, nowUtc));
 			}
 
-			this.presentNow.Add(contentId);
+			this.presentNow[contentId] = seenFingerprint;
+		}
+
+		foreach (var contentId in this.inRange.Keys)
+		{
+			if (!this.presentNow.ContainsKey(contentId))
+			{
+				this.pendingDepartures.Add((contentId, this.presenceSeenUtc));
+			}
 		}
 
 		(this.inRange, this.presentNow) = (this.presentNow, this.inRange);
+		this.presenceSeenUtc = nowUtc;
 	}
 
-	private void ForgetPresence()
+	private static unsafe int Fingerprint(NativeCharacter* native)
 	{
-		this.inRange.Clear();
-		this.pendingArrivals.Clear();
+		var hash = new HashCode();
+		hash.AddBytes(native->Name);
+		hash.AddBytes(native->FreeCompanyTag);
+		hash.Add(native->HomeWorld);
+		hash.Add(native->CurrentWorld);
+		hash.Add(native->CharacterData.ClassJob);
+		hash.Add(native->CharacterData.Level);
+		hash.Add(native->CharacterData.TitleId);
+		return hash.ToHashCode();
 	}
 
-	private void ScanAll(uint localEntityId, uint territoryId, DateTime scanUtc)
+	private void DepartAll()
+	{
+		foreach (var contentId in this.inRange.Keys)
+		{
+			this.pendingDepartures.Add((contentId, this.presenceSeenUtc));
+		}
+
+		this.inRange.Clear();
+	}
+
+	private void FlushIfDue(DateTime nowUtc)
+	{
+		if (!this.processing.IsCompleted || nowUtc - this.lastFlushUtc < FlushInterval ||
+			(this.pendingSightings.Count == 0 && this.pendingDepartures.Count == 0))
+		{
+			return;
+		}
+
+		this.lastFlushUtc = nowUtc;
+		var sightings = this.pendingSightings.ToArray();
+		var departures = this.pendingDepartures.ToArray();
+		this.pendingSightings.Clear();
+		this.pendingDepartures.Clear();
+		this.processing = this.ProcessScanAsync(sightings, departures, nowUtc, isRefresh: false);
+	}
+
+	private void RefreshAll(uint localEntityId, uint territoryId, DateTime refreshUtc)
 	{
 		var snapshots = new List<(PlayerLocalData Data, DateTime SeenUtc)>();
 		foreach (var gameObject in this.objectTable.PlayerObjects)
@@ -287,25 +347,41 @@ public sealed partial class NearbyCharactersService : IDisposable
 				continue;
 			}
 
-			snapshots.Add((data, scanUtc));
+			snapshots.Add((data, refreshUtc));
 		}
 
-		var scanned = snapshots.Select(sighting => sighting.Data.ContentId).ToHashSet();
+		var refreshed = snapshots.Select(sighting => sighting.Data.ContentId).ToHashSet();
 		snapshots.AddRange(
-			this.pendingArrivals.Where(arrival => !scanned.Contains(arrival.Data.ContentId)));
-		this.pendingArrivals.Clear();
-		this.isProcessingScan = true;
-		_ = this.ProcessScanAsync(snapshots, scanUtc, rebuildsNearby: true);
+			this.pendingSightings.Where(sighting => !refreshed.Contains(sighting.Data.ContentId)));
+		var departures = this.pendingDepartures.ToArray();
+		this.pendingSightings.Clear();
+		this.pendingDepartures.Clear();
+		this.processing = this.ProcessScanAsync(snapshots, departures, refreshUtc, isRefresh: true);
+	}
+
+	private void WriteRemaining()
+	{
+		this.DepartAll();
+		try
+		{
+			this.processing.Wait(UnloadWriteTimeout);
+			this.WriteSightings(this.pendingSightings, this.pendingDepartures);
+		}
+		catch (Exception ex)
+		{
+			this.log.Error(ex, "Failed to write the last nearby sightings.");
+		}
 	}
 
 	private async Task ProcessScanAsync(
-		IReadOnlyList<(PlayerLocalData Data, DateTime SeenUtc)> sightings, DateTime scanUtc,
-		bool rebuildsNearby)
+		IReadOnlyList<(PlayerLocalData Data, DateTime SeenUtc)> sightings,
+		IReadOnlyList<(ulong ContentId, DateTime LastSeenUtc)> departures, DateTime scanUtc,
+		bool isRefresh)
 	{
 		try
 		{
 			await Task.Run(
-					() => this.ProcessScan(sightings, scanUtc, rebuildsNearby),
+					() => this.ProcessScan(sightings, departures, scanUtc, isRefresh),
 					this.disposalCts.Token)
 				.ConfigureAwait(false);
 		}
@@ -316,15 +392,43 @@ public sealed partial class NearbyCharactersService : IDisposable
 		{
 			this.log.Error(ex, "Failed to process a nearby scan.");
 		}
-		finally
-		{
-			this.isProcessingScan = false;
-		}
 	}
 
 	private void ProcessScan(
-		IReadOnlyList<(PlayerLocalData Data, DateTime SeenUtc)> sightings, DateTime scanUtc,
-		bool rebuildsNearby)
+		IReadOnlyList<(PlayerLocalData Data, DateTime SeenUtc)> sightings,
+		IReadOnlyList<(ulong ContentId, DateTime LastSeenUtc)> departures, DateTime scanUtc,
+		bool isRefresh)
+	{
+		this.WriteSightings(sightings, departures);
+		this.characterDirectory.PromoteMatureConflictHolds(scanUtc);
+		if (isRefresh)
+		{
+			var gone = sightings.Count(sighting => sighting.SeenUtc != scanUtc);
+			if (gone > 0)
+			{
+				this.log.Verbose($"Wrote {gone} sighting(s) gone before the nearby refresh.");
+			}
+
+			this.RebuildNearby(sightings.Where(sighting => sighting.SeenUtc == scanUtc));
+		}
+		else
+		{
+			this.log.Verbose(
+				$"Wrote {sightings.Count} sighting(s) and {departures.Count} departure(s) " +
+				"between nearby refreshes.");
+		}
+
+		this.RebuildQueueSnapshot();
+
+		if (this.configuration.NearbySearchMode == QueueMode.Auto)
+		{
+			this.RunSearchOnce();
+		}
+	}
+
+	private void WriteSightings(
+		IReadOnlyList<(PlayerLocalData Data, DateTime SeenUtc)> sightings,
+		IReadOnlyList<(ulong ContentId, DateTime LastSeenUtc)> departures)
 	{
 		var rows = sightings.Select(sighting =>
 		{
@@ -342,28 +446,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 			this.ResolvePinIfPending(data.ContentId);
 		}
 
-		this.characterDirectory.PromoteMatureConflictHolds(scanUtc);
-		var arrivals = sightings.Count(sighting => sighting.SeenUtc != scanUtc);
-		if (!rebuildsNearby)
-		{
-			this.log.Verbose($"Wrote {sightings.Count} arrival(s) between nearby scans.");
-		}
-		else if (arrivals > 0)
-		{
-			this.log.Verbose($"Wrote {arrivals} arrival(s) gone before the nearby scan.");
-		}
-
-		if (rebuildsNearby)
-		{
-			this.RebuildNearby(sightings.Where(sighting => sighting.SeenUtc == scanUtc));
-		}
-
-		this.RebuildQueueSnapshot();
-
-		if (this.configuration.NearbySearchMode == QueueMode.Auto)
-		{
-			this.RunSearchOnce();
-		}
+		this.characterDirectory.RecordDepartures(departures);
 	}
 
 	private void RebuildNearby(IEnumerable<(PlayerLocalData Data, DateTime SeenUtc)> sightings)
