@@ -192,7 +192,9 @@ public sealed partial class NearbyCharactersService : IDisposable
 	private void OnFrameworkUpdate(IFramework unused)
 	{
 		var now = DateTime.UtcNow;
-		if (!this.playerState.IsLoaded || this.objectTable.LocalPlayer is not { } localPlayer)
+		if (!this.playerState.IsLoaded || this.objectTable.LocalPlayer is not { } localPlayer ||
+			this.condition[ConditionFlag.BetweenAreas] ||
+			this.condition[ConditionFlag.BetweenAreas51])
 		{
 			this.FlushIfDue(now);
 			return;
@@ -364,7 +366,12 @@ public sealed partial class NearbyCharactersService : IDisposable
 		this.DepartAll();
 		try
 		{
-			this.processing.Wait(UnloadWriteTimeout);
+			if (!this.processing.Wait(UnloadWriteTimeout))
+			{
+				this.log.Warning("Timeout writing the last nearby sightings.");
+				return;
+			}
+
 			this.WriteSightings(this.pendingSightings, this.pendingDepartures);
 		}
 		catch (Exception ex)
