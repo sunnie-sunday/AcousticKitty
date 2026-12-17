@@ -60,6 +60,9 @@ public sealed partial class NearbyCharactersService : IDisposable
 	private uint refreshedTerritoryId;
 	private Dictionary<ulong, int> inRange = new();
 	private Dictionary<ulong, int> presentNow = new();
+	private List<ulong> inRangeOrder = new();
+	private List<ulong> presentOrder = new();
+	private volatile bool isNearbyStale;
 	private Task processing = Task.CompletedTask;
 	private DateTime lastQueueRebuildUtc = DateTime.MinValue;
 	private int queueRebuildInFlight;
@@ -155,6 +158,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 			try
 			{
 				this.characterDirectory.QueueOverride(contentId, lodestoneId, queuedAtUtc);
+				this.MarkNearbyStaleIfListed(contentId);
 
 				this.lastQueueRebuildUtc = DateTime.MinValue;
 				this.RebuildQueueSnapshot();
@@ -183,11 +187,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 
 	#region Private Implementation
 
-	private void OnLogout(int type, int code)
-	{
-		this.currentlyNearby = Array.Empty<NearbyMemberViewModel>();
-		this.DepartAll();
-	}
+	private void OnLogout(int type, int code) => this.DepartAll();
 
 	private void OnFrameworkUpdate(IFramework unused)
 	{
@@ -201,7 +201,6 @@ public sealed partial class NearbyCharactersService : IDisposable
 		// Duty Recorder playback skip was compared to PlayerTrack: https://github.com/kalilistic/PlayerTrack
 		if (this.condition[ConditionFlag.DutyRecorderPlayback])
 		{
-			this.currentlyNearby = Array.Empty<NearbyMemberViewModel>();
 			this.DepartAll();
 			this.FlushIfDue(now);
 			return;
@@ -237,6 +236,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 	private unsafe void CheckPresence(uint localEntityId, uint territoryId, DateTime nowUtc)
 	{
 		this.presentNow.Clear();
+		this.presentOrder.Clear();
 		foreach (var gameObject in this.objectTable.PlayerObjects)
 		{
 			if (gameObject.ObjectKind != ObjectKind.Pc || gameObject.EntityId == localEntityId ||
@@ -277,6 +277,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 			}
 
 			this.presentNow[contentId] = seenFingerprint;
+			this.presentOrder.Add(contentId);
 		}
 
 		foreach (var contentId in this.inRange.Keys)
@@ -288,6 +289,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 		}
 
 		(this.inRange, this.presentNow) = (this.presentNow, this.inRange);
+		(this.inRangeOrder, this.presentOrder) = (this.presentOrder, this.inRangeOrder);
 		this.presenceSeenUtc = nowUtc;
 	}
 
@@ -312,22 +314,26 @@ public sealed partial class NearbyCharactersService : IDisposable
 		}
 
 		this.inRange.Clear();
+		this.inRangeOrder.Clear();
 	}
 
 	private void FlushIfDue(DateTime nowUtc)
 	{
 		if (!this.processing.IsCompleted || nowUtc - this.lastFlushUtc < FlushInterval ||
-			(this.pendingSightings.Count == 0 && this.pendingDepartures.Count == 0))
+			(this.pendingSightings.Count == 0 && this.pendingDepartures.Count == 0 &&
+				!this.isNearbyStale))
 		{
 			return;
 		}
 
 		this.lastFlushUtc = nowUtc;
+		this.isNearbyStale = false;
 		var sightings = this.pendingSightings.ToArray();
 		var departures = this.pendingDepartures.ToArray();
 		this.pendingSightings.Clear();
 		this.pendingDepartures.Clear();
-		this.processing = this.ProcessScanAsync(sightings, departures, nowUtc, isRefresh: false);
+		this.processing = this.ProcessScanAsync(
+			sightings, departures, this.inRangeOrder.ToArray(), nowUtc, isRefresh: false);
 	}
 
 	private void RefreshAll(uint localEntityId, uint territoryId, DateTime refreshUtc)
@@ -356,7 +362,9 @@ public sealed partial class NearbyCharactersService : IDisposable
 		var departures = this.pendingDepartures.ToArray();
 		this.pendingSightings.Clear();
 		this.pendingDepartures.Clear();
-		this.processing = this.ProcessScanAsync(snapshots, departures, refreshUtc, isRefresh: true);
+		this.isNearbyStale = false;
+		this.processing = this.ProcessScanAsync(
+			snapshots, departures, this.inRangeOrder.ToArray(), refreshUtc, isRefresh: true);
 	}
 
 	private void WriteRemaining()
@@ -375,13 +383,13 @@ public sealed partial class NearbyCharactersService : IDisposable
 
 	private async Task ProcessScanAsync(
 		IReadOnlyList<(PlayerLocalData Data, DateTime SeenUtc)> sightings,
-		IReadOnlyList<(ulong ContentId, DateTime LastSeenUtc)> departures, DateTime scanUtc,
-		bool isRefresh)
+		IReadOnlyList<(ulong ContentId, DateTime LastSeenUtc)> departures,
+		IReadOnlyList<ulong> nearbyIds, DateTime scanUtc, bool isRefresh)
 	{
 		try
 		{
 			await Task.Run(
-					() => this.ProcessScan(sightings, departures, scanUtc, isRefresh),
+					() => this.ProcessScan(sightings, departures, nearbyIds, scanUtc, isRefresh),
 					this.disposalCts.Token)
 				.ConfigureAwait(false);
 		}
@@ -396,26 +404,26 @@ public sealed partial class NearbyCharactersService : IDisposable
 
 	private void ProcessScan(
 		IReadOnlyList<(PlayerLocalData Data, DateTime SeenUtc)> sightings,
-		IReadOnlyList<(ulong ContentId, DateTime LastSeenUtc)> departures, DateTime scanUtc,
-		bool isRefresh)
+		IReadOnlyList<(ulong ContentId, DateTime LastSeenUtc)> departures,
+		IReadOnlyList<ulong> nearbyIds, DateTime scanUtc, bool isRefresh)
 	{
 		this.WriteSightings(sightings, departures);
 		this.characterDirectory.PromoteMatureConflictHolds(scanUtc);
+		var stopwatch = Stopwatch.StartNew();
+		this.RebuildNearby(nearbyIds);
+		var listed = $"listed {nearbyIds.Count} nearby in {stopwatch.ElapsedMilliseconds} ms";
 		if (isRefresh)
 		{
 			var gone = sightings.Count(sighting => sighting.SeenUtc != scanUtc);
-			if (gone > 0)
-			{
-				this.log.Verbose($"Wrote {gone} sighting(s) gone before the nearby refresh.");
-			}
-
-			this.RebuildNearby(sightings.Where(sighting => sighting.SeenUtc == scanUtc));
+			this.log.Verbose(
+				$"Refreshed {sightings.Count - gone} sighting(s), wrote {gone} gone before the " +
+				$"refresh, {listed}.");
 		}
 		else
 		{
 			this.log.Verbose(
 				$"Wrote {sightings.Count} sighting(s) and {departures.Count} departure(s) " +
-				"between nearby refreshes.");
+				$"between nearby refreshes, {listed}.");
 		}
 
 		this.RebuildQueueSnapshot();
@@ -449,10 +457,10 @@ public sealed partial class NearbyCharactersService : IDisposable
 		this.characterDirectory.RecordDepartures(departures);
 	}
 
-	private void RebuildNearby(IEnumerable<(PlayerLocalData Data, DateTime SeenUtc)> sightings)
+	private void RebuildNearby(IReadOnlyList<ulong> nearbyIds)
 	{
-		var nearbyKnown = sightings
-			.Select(sighting => this.characterDirectory.TryGetByContentId(sighting.Data.ContentId))
+		var nearbyKnown = nearbyIds
+			.Select(this.characterDirectory.TryGetByContentId)
 			.OfType<KnownCharacter>()
 			.ToArray();
 		var history = NameHistoryLookup.Load(
@@ -813,7 +821,16 @@ public sealed partial class NearbyCharactersService : IDisposable
 		finally
 		{
 			this.activeContentIdOrZero = 0;
+			this.MarkNearbyStaleIfListed(contentId);
 			this.RebuildQueueSnapshot();
+		}
+	}
+
+	private void MarkNearbyStaleIfListed(ulong contentId)
+	{
+		if (this.currentlyNearby.Any(member => member.KnownCharacter.Data.ContentId == contentId))
+		{
+			this.isNearbyStale = true;
 		}
 	}
 

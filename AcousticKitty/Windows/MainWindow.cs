@@ -106,7 +106,7 @@ public sealed class MainWindow : Window, IDisposable
 			switch (this.SelectedTab)
 			{
 				case MainWindowTab.Nearby:
-					this.nearbyTab.Draw(justSelected);
+					this.nearbyTab.Draw();
 					break;
 				case MainWindowTab.Queues:
 					this.queuesTab.Draw();

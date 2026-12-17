@@ -7,6 +7,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using System.Threading;
 using System.Threading.Tasks;
 using AcousticKitty.Character;
 using AcousticKitty.Windows.Views;
@@ -19,8 +20,14 @@ namespace AcousticKitty.Windows.Tabs;
 
 internal sealed class NearbyTab(Plugin plugin, FileDialogManager fileDialogManager)
 {
-	private volatile IReadOnlyList<NearbyMemberViewModel> displayedMembers =
+	private IReadOnlyList<NearbyMemberViewModel> displayedMembers =
 		Array.Empty<NearbyMemberViewModel>();
+	private IReadOnlyList<NearbyMemberViewModel>? importedMembers;
+	private bool isPaused;
+
+	private IReadOnlyList<NearbyMemberViewModel>? countedDisplayed;
+	private IReadOnlyList<NearbyMemberViewModel>? countedLive;
+	private string resumeLabel = "Resume";
 
 	private string nameFilter = string.Empty;
 	private readonly FilterCache<NearbyMemberViewModel> filterCache = new();
@@ -30,16 +37,21 @@ internal sealed class NearbyTab(Plugin plugin, FileDialogManager fileDialogManag
 	private volatile string? importValidationError;
 	private volatile bool isImporting;
 
-	public void Draw(bool justSelected)
+	public void Draw()
 	{
 		var nearby = plugin.NearbyCharactersService;
 
-		if (justSelected)
+		if (Interlocked.Exchange(ref this.importedMembers, null) is { } imported)
 		{
-			this.RefreshSnapshot(nearby);
+			this.displayedMembers = imported;
+			this.isPaused = true;
+		}
+		else if (!this.isPaused)
+		{
+			this.displayedMembers = nearby.CurrentlyNearby;
 		}
 
-		this.DrawFilterAndRefresh(nearby);
+		this.DrawFilterAndPause(nearby);
 
 		if (this.importValidationError != null)
 		{
@@ -73,17 +85,47 @@ internal sealed class NearbyTab(Plugin plugin, FileDialogManager fileDialogManag
 		}
 	}
 
-	private void DrawFilterAndRefresh(NearbyCharactersService nearby)
+	private void DrawFilterAndPause(NearbyCharactersService nearby)
 	{
-		FilterAndRefreshRow.Draw(
+		var label = this.isPaused ? this.ResumeLabel(nearby.CurrentlyNearby) : "Pause";
+		FilterAndButtonsRow.Draw(
 			ref this.nameFilter,
 			onFilterChanged: null,
-			refreshEnabled: true,
-			onRefresh: () => this.RefreshSnapshot(nearby),
-			refreshIdSuffix: "NearbyRefresh",
+			button: (label, true, () => this.isPaused = !this.isPaused),
+			idSuffix: "NearbyPause",
 			busyMessage: this.isImporting ? "Importing..." : null,
 			extraButton: ("Import", this.OnImportClicked));
 	}
+
+	private string ResumeLabel(IReadOnlyList<NearbyMemberViewModel> live)
+	{
+		if (ReferenceEquals(this.displayedMembers, this.countedDisplayed) &&
+			ReferenceEquals(live, this.countedLive))
+		{
+			return this.resumeLabel;
+		}
+
+		var shown = this.displayedMembers.Select(NearbyTab.ContentIdOf).ToHashSet();
+		var current = live.Select(NearbyTab.ContentIdOf).ToHashSet();
+		var waiting = new List<string>(2);
+		if (current.Count(id => !shown.Contains(id)) is var arrived and > 0)
+		{
+			waiting.Add($"{arrived} new");
+		}
+
+		if (shown.Count(id => !current.Contains(id)) is var left and > 0)
+		{
+			waiting.Add($"{left} left");
+		}
+
+		this.countedDisplayed = this.displayedMembers;
+		this.countedLive = live;
+		this.resumeLabel = waiting.Count == 0 ? "Resume" : $"Resume ({string.Join(", ", waiting)})";
+		return this.resumeLabel;
+	}
+
+	private static ulong ContentIdOf(NearbyMemberViewModel member) =>
+		member.KnownCharacter.Data.ContentId;
 
 	private void OnImportClicked()
 	{
@@ -117,9 +159,7 @@ internal sealed class NearbyTab(Plugin plugin, FileDialogManager fileDialogManag
 			}
 
 			this.importValidationError = null;
-			var nearby = plugin.NearbyCharactersService;
-			nearby.ImportSnapshots(imported);
-			this.RefreshSnapshot(nearby);
+			this.importedMembers = plugin.NearbyCharactersService.ImportSnapshots(imported);
 		}
 		catch (PcsFileException ex)
 		{
@@ -135,7 +175,4 @@ internal sealed class NearbyTab(Plugin plugin, FileDialogManager fileDialogManag
 			this.isImporting = false;
 		}
 	}
-
-	private void RefreshSnapshot(NearbyCharactersService nearby) =>
-		this.displayedMembers = nearby.CurrentlyNearby;
 }

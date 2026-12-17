@@ -98,12 +98,11 @@ internal sealed class DatabaseTab(Plugin plugin)
 		var isReloading = this.lastDrawnSubTab is { } tab &&
 			DatabaseTab.SourceOf(overview, tab).IsLoading;
 
-		FilterAndRefreshRow.Draw(
+		FilterAndButtonsRow.Draw(
 			ref this.nameFilter,
 			onFilterChanged: () => Array.Clear(this.pages),
-			refreshEnabled: !isReloading,
-			onRefresh: () => this.refreshRequested = true,
-			refreshIdSuffix: "DatabaseRefresh",
+			button: ("Refresh", !isReloading, () => this.refreshRequested = true),
+			idSuffix: "DatabaseRefresh",
 			busyMessage: isReloading ? "Refreshing..." : null);
 	}
 
