@@ -350,7 +350,7 @@ public sealed class AvatarWorldHistoryService(
 
 		if (queued > 0)
 		{
-			log.Debug($"Avatar worlds: {queued} character(s) with an in-game transfer queued.");
+			log.Debug($"Avatar world history: {queued} character(s) with an in-game transfer queued.");
 		}
 	}
 
@@ -391,7 +391,7 @@ public sealed class AvatarWorldHistoryService(
 			}
 			catch (Exception ex)
 			{
-				log.Error(ex, "Avatar world probe failed; retrying shortly.");
+				log.Error(ex, "Avatar world history probe failed; retrying shortly.");
 				await AvatarWorldHistoryService.DelayAsync(RetryDelay, cancellationToken)
 					.ConfigureAwait(false);
 			}
@@ -445,7 +445,7 @@ public sealed class AvatarWorldHistoryService(
 			.ConfigureAwait(false);
 
 		var summary =
-			$"Avatar worlds of {probe.Name} ({lodestoneId}): " +
+			$"Avatar world history of {probe.Name} ({lodestoneId}): " +
 			$"{found} world(s) found in {candidateWorlds.Length} probed";
 		if (outcome == ProbeOutcome.Complete)
 		{
@@ -496,7 +496,7 @@ public sealed class AvatarWorldHistoryService(
 		}
 		catch (Exception ex)
 		{
-			log.Verbose($"AvatarWorldHistoryService: couldn't fetch the default-avatar reference: {ex.Message}");
+			log.Verbose($"Avatar world history: couldn't fetch the default avatar: {ex.Message}");
 			return AvatarWorldHistoryService.OutcomeOf(ex);
 		}
 
@@ -538,7 +538,7 @@ public sealed class AvatarWorldHistoryService(
 		catch (Exception ex)
 		{
 			log.Verbose(
-				$"AvatarWorldHistoryService: probe of \"{world.Name}\" failed: {ex.Message}");
+				$"Avatar world history: checking {world.Name} failed: {ex.Message}");
 			onRequested();
 			return AvatarWorldHistoryService.OutcomeOf(ex);
 		}

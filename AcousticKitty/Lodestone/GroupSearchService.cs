@@ -586,7 +586,7 @@ public sealed class GroupSearchService(
 		}
 
 		log.Verbose(
-			$"GroupSearchService.ResolveEntries: {entries.Count} member(s) processed in " +
+			$"Loaded {entries.Count} {kind.DisplayName()} member(s) in " +
 			$"{stopwatch.ElapsedMilliseconds} ms.");
 
 		return collected;

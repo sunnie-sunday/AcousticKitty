@@ -334,8 +334,8 @@ public sealed partial class LodestoneCache : IDisposable
 		}
 
 		this.log.Warning(
-			$"Lodestone cache: FC {freeCompanyId} of {lodestoneId} doesn't rebuild from its " +
-			"world and number; not stored.");
+			$"Lodestone cache: invalid FC ID {freeCompanyId} for character {lodestoneId}; " +
+			"not stored.");
 		return false;
 	}
 

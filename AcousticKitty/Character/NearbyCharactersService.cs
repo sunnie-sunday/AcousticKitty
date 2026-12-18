@@ -170,7 +170,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 			}
 			catch (Exception ex)
 			{
-				this.log.Error(ex, $"Failed to queue Lodestone ID {lodestoneId} for {contentId}.");
+				this.log.Error(ex, $"Failed to queue the manual Lodestone ID {lodestoneId}.");
 			}
 		});
 	}
@@ -579,13 +579,13 @@ public sealed partial class NearbyCharactersService : IDisposable
 				if (this.queue.Count > 0)
 				{
 					this.log.Verbose(
-						$"Rebuilt Lodestone queue snapshot: {this.queue.Count} row(s) in " +
+						$"Profile queue updated: {this.queue.Count} character(s) in " +
 						$"{stopwatch.ElapsedMilliseconds} ms.");
 				}
 			}
 			catch (Exception ex)
 			{
-				this.log.Error(ex, "Failed to rebuild the Lodestone queue snapshot.");
+				this.log.Error(ex, "Failed to update the profile queue.");
 			}
 			finally
 			{

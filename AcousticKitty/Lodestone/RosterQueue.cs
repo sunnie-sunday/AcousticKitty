@@ -168,7 +168,7 @@ public sealed class RosterQueue : IDisposable
 		}
 		catch (Exception ex)
 		{
-			this.log.Error(ex, $"Failed to force-resolve {kind.DisplayName()} roster {groupId}.");
+			this.log.Error(ex, $"Failed to fetch the roster of {kind.DisplayName()} {groupName} ({groupId}).");
 		}
 		finally
 		{
