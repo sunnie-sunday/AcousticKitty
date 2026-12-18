@@ -2,6 +2,12 @@
 
 Summary of updates in Acoustic Kitty.
 
+## Release v0.3.5 (2026-12-18)
+
+- Adds live nearby polling.
+- Adds a pause button to manage auto-refresh of the nearby view.
+- Sorts the nearby tab view by distance.
+
 ## Release v0.3.4 (2026-12-15)
 
 - Improves the search UI.
