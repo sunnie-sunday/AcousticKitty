@@ -111,14 +111,13 @@ internal static class RowOverlay
 		ImGui.SetCursorPosY(MathF.Max(rowEndY, ImGui.GetCursorPosY()));
 }
 
-internal static class FilterAndRefreshRow
+internal static class FilterAndButtonsRow
 {
 	public static void Draw(
 		ref string filterText,
 		Action? onFilterChanged,
-		bool refreshEnabled,
-		Action onRefresh,
-		string refreshIdSuffix,
+		(string Label, bool Enabled, Action OnClick) button,
+		string idSuffix,
 		string? busyMessage,
 		(string Label, Action OnClick)? extraButton = null)
 	{
@@ -134,8 +133,7 @@ internal static class FilterAndRefreshRow
 		ImGui.SameLine();
 
 		var availWidth = ImGui.GetContentRegionAvail().X;
-		var refreshWidth = RightAlignedButton.MeasureButtonWidth("Refresh");
-		var totalWidth = refreshWidth;
+		var totalWidth = RightAlignedButton.MeasureButtonWidth(button.Label);
 		if (extraButton is { } extra)
 		{
 			totalWidth += RightAlignedButton.MeasureButtonWidth(extra.Label) + ButtonSpacing;
@@ -146,7 +144,7 @@ internal static class FilterAndRefreshRow
 
 		if (extraButton is { } extraToDraw)
 		{
-			if (ImGui.Button($"{extraToDraw.Label}##{refreshIdSuffix}Extra"))
+			if (ImGui.Button($"{extraToDraw.Label}###{idSuffix}Extra"))
 			{
 				extraToDraw.OnClick();
 			}
@@ -154,11 +152,11 @@ internal static class FilterAndRefreshRow
 			ImGui.SameLine();
 		}
 
-		using (ImRaii.Disabled(!refreshEnabled))
+		using (ImRaii.Disabled(!button.Enabled))
 		{
-			if (ImGui.Button($"Refresh##{refreshIdSuffix}"))
+			if (ImGui.Button($"{button.Label}###{idSuffix}"))
 			{
-				onRefresh();
+				button.OnClick();
 			}
 		}
 

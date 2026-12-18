@@ -206,11 +206,12 @@ public sealed partial class CharacterDirectory
 
 public sealed partial class NearbyCharactersService
 {
-	internal void ImportSnapshots(IReadOnlyList<PcsFile.ImportedCharacter> imported)
+	internal IReadOnlyList<NearbyMemberViewModel> ImportSnapshots(
+		IReadOnlyList<PcsFile.ImportedCharacter> imported)
 	{
 		if (imported.Count == 0)
 		{
-			return;
+			return this.currentlyNearby;
 		}
 
 		var importUtc = DateTime.UtcNow;
@@ -262,12 +263,6 @@ public sealed partial class NearbyCharactersService
 			importedViewModels.Add(this.BuildViewModel(known, history));
 		}
 
-		var importedIds = new HashSet<ulong>(contentIds);
-		this.currentlyNearby = this.currentlyNearby
-			.Where(vm => !importedIds.Contains(vm.KnownCharacter.Data.ContentId))
-			.Concat(importedViewModels)
-			.ToArray();
-
 		this.lastQueueRebuildUtc = DateTime.MinValue;
 		this.RebuildQueueSnapshot();
 
@@ -275,6 +270,12 @@ public sealed partial class NearbyCharactersService
 		{
 			this.RunSearchOnce();
 		}
+
+		var importedIds = new HashSet<ulong>(contentIds);
+		return this.currentlyNearby
+			.Where(vm => !importedIds.Contains(vm.KnownCharacter.Data.ContentId))
+			.Concat(importedViewModels)
+			.ToArray();
 	}
 
 	private void RecordPastName(PcsFile.ImportedCharacter item)

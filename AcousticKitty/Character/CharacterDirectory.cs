@@ -205,6 +205,27 @@ public sealed partial class CharacterDirectory : IDisposable
 		}));
 	}
 
+	public void RecordDepartures(
+		IReadOnlyList<(ulong ContentId, DateTime LastSeenUtc)> departures)
+	{
+		if (departures.Count == 0)
+		{
+			return;
+		}
+
+		this.Write(() => this.connection.RunInTransaction(() =>
+		{
+			foreach (var (contentId, lastSeenUtc) in departures)
+			{
+				var seenAt = UtcTimestamp.ToStored(lastSeenUtc);
+				this.connection.Execute(
+					"UPDATE KnownCharacters SET LastSeenAt = ? " +
+					"WHERE ContentId = ? AND LastSeenAt < ?",
+					seenAt, (long)contentId, seenAt);
+			}
+		}));
+	}
+
 	public void SetLookupResult(
 		ulong contentId, ulong? lodestoneId, NearbyLookupState state, string? errorMessage,
 		bool clearOverride = true, DateTime? dueAtUtc = null) =>
