@@ -30,6 +30,10 @@ public sealed record PinnedCharacter(
 	IReadOnlyList<uint> TransferWorldIds,
 	IReadOnlyList<PinnedPastName> PastNames);
 
+/// <summary>
+/// The <c>Pins</c> stalker table, written by SunnieSundayReport at build time.
+/// Needs to avoid Dalamud or other plugin types for the generator.
+/// </summary>
 [Table("Pins")]
 internal sealed class PinRow
 {
@@ -50,14 +54,12 @@ internal sealed class PinRow
 	public string AvatarUrlHash { get; set; } = string.Empty;
 
 	public long? FreeCompanyId { get; set; }
-
 	public string? FreeCompanyName { get; set; }
 
 	[NotNull]
 	public PinStatus LodestoneStatus { get; set; }
 
 	public string? Transfers { get; set; }
-
 	public string? Aka { get; set; }
 }
 

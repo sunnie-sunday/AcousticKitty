@@ -430,9 +430,11 @@ public sealed class UnseenPages(SQLiteConnection connection, StoreLock storeLock
 	private const string NewestFirst = " ORDER BY r.ResolvedAt DESC, r.LodestoneId DESC";
 
 	private const string NotInDirectory =
+		// Terms manually disqualified for use with indexes by a unary + operator
+		// https://sqlite.org/optoverview.html#disqualifying_where_clause_terms_using_unary_
 		" AND NOT EXISTS (SELECT 1 FROM d.KnownCharacters k WHERE k.LodestoneId = r.LodestoneId)" +
-		" AND NOT EXISTS (SELECT 1 FROM d.KnownCharacters k WHERE k.Name = r.Name " +
-		"AND k.HomeWorldId = r.HomeWorldId AND +k.LodestoneId IS NULL)";
+		" AND NOT EXISTS (SELECT 1 FROM d.KnownCharacters k WHERE k.Name = r.Name" +
+		" AND k.HomeWorldId = r.HomeWorldId AND +k.LodestoneId IS NULL)";
 
 	private string? attachedDirectoryPath;
 
@@ -480,6 +482,7 @@ public sealed class UnseenPages(SQLiteConnection connection, StoreLock storeLock
 						var result = whenDisposed;
 						connection.RunInTransaction(() =>
 						{
+							// Query stops at SQLITE_BUSY without throwing
 							connection.ExecuteScalar<int>("SELECT COUNT(*) FROM d.sqlite_master");
 							result = body();
 						});

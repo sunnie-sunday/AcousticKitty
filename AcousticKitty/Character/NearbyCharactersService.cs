@@ -361,6 +361,11 @@ public sealed partial class NearbyCharactersService : IDisposable
 			snapshots, departures, this.inRangeOrder.ToArray(), refreshUtc);
 	}
 
+	/// <summary>
+	/// Writes the last sightings and departures synchronously.
+	/// Runs on the framework thread (<c>CanUnloadAsync: false</c>).
+	/// Gives up if the write takes longer than <see cref="UnloadWriteTimeout"/>.
+	/// </summary>
 	private void WriteRemaining()
 	{
 		this.DepartAll();
@@ -625,6 +630,10 @@ public sealed partial class NearbyCharactersService : IDisposable
 			history.For(known, known.LodestoneId, profile));
 	}
 
+	/// <summary>
+	/// Loop for the profiles queue running one lookup per pass.
+	/// The head of the queue is read again before every lookup to handle priority changes.
+	/// </summary>
 	private async Task DrainQueueAsync()
 	{
 		this.drainStopCts = CancellationTokenSource.CreateLinkedTokenSource(this.disposalCts.Token);

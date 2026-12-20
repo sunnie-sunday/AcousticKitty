@@ -61,6 +61,8 @@ public static class GameDataResolver
 	}
 
 	private static uint LogicalDataCenterId(World world) =>
+		// Unknown0 holds the logical datacenters instead of DataCenter since FFXIV 7.58
+		// https://na.finalfantasyxiv.com/lodestone/topics/detail/50458eeb98ca9466c69b85074f5326be0b3f3a94
 		world.Unknown0 != 0 ? world.Unknown0 : world.DataCenter.RowId;
 
 	public static string ResolveDataCenterNameById(IDataManager dataManager, uint dataCenterId)
@@ -227,6 +229,10 @@ public static class GameDataResolver
 		return $"Territory #{territoryId}";
 	}
 
+	/// <summary>
+	/// When the interior design of a house is different from the ward it's on. Probably the first
+	/// attempt at instanced housing since FFXIV 7.1 and expected to have changes for FFXIV 8.1.
+	/// </summary>
 	private static string? ResolvePrivateHouseSize(string interiorCode)
 	{
 		var marker = interiorCode.IndexOf('i');
@@ -244,6 +250,9 @@ public static class GameDataResolver
 		};
 	}
 
+	/// <summary>
+	/// There are 85 worlds since Shadow closed on 2024-08-27. Cloud worlds are excluded.
+	/// </summary>
 	public static IReadOnlyList<string> GetAllPublicWorldNames(IDataManager dataManager)
 	{
 		var cloudDataCenters = dataManager.GetExcelSheet<WorldDCGroupType>(ClientLanguage.English)

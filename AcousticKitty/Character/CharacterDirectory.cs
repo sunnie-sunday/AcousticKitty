@@ -21,7 +21,6 @@ public sealed partial class CharacterDirectory : IDisposable
 	private const int BulkQueryBatchSize = 500;
 
 	internal static readonly TimeSpan ReuseHoldDuration = TimeSpan.FromHours(72);
-
 	internal static readonly TimeSpan RecheckCooldown = TimeSpan.FromDays(7);
 
 	private static readonly string QueueIndexFilter =
@@ -103,6 +102,18 @@ public sealed partial class CharacterDirectory : IDisposable
 
 	public event Action<IReadOnlyList<ulong>>? LodestoneIdsAssigned;
 
+	/// <summary>
+	/// Links a <paramref name="lodestoneId"/> to the character row of <paramref name="contentId"/>
+	/// and sets its <paramref name="state"/>. Goes to <see cref="NearbyLookupState.ConflictHold"/>
+	/// for 72h (<see cref="ReuseHoldDuration"/>) without an ID when another row already holds it.
+	/// </summary>
+	/// <param name="releaseOthers">
+	/// Used for pinned stalkers from <see cref="AcousticKitty.Echo.ReportImport.ResolvePin"/>,
+	/// takes the Lodestone ID from other character rows, sending them back to Pending.
+	/// </param>
+	/// <returns>
+	/// <c>false</c> when the row was put on hold.
+	/// </returns>
 	public bool ClaimLodestoneId(
 		ulong contentId,
 		ulong lodestoneId,
@@ -645,6 +656,8 @@ public sealed class DirectoryPages(SQLiteConnection connection, StoreLock storeL
 	{
 		var (condition, args) = DirectoryPages.TierCondition(tier, filter: null);
 		return (
+			// Terms manually disqualified for use with indexes by a unary + operator
+			// https://sqlite.org/optoverview.html#disqualifying_where_clause_terms_using_unary_
 			$"SELECT {columns} FROM KnownCharacters WHERE ContentId IN " +
 			$"({NameFilter.Candidates("KnownCharacters", "ContentId")}) " +
 			$"AND +LookupState IN ({DirectoryPages.StateList(tier)}){condition}",

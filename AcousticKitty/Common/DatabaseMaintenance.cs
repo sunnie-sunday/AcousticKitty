@@ -15,6 +15,10 @@ namespace AcousticKitty.Common;
 internal static class DatabaseMaintenance
 {
 	private const int VacuumFreePercent = 10;
+	// PRAGMA optimize(MASK): https://www.sqlite.org/pragma.html#pragma_optimize
+	private const int OptimizeAllTables = 0x10000;
+	private const int OptimizeLimitAnalysis = 0x10;
+	private const int OptimizeAnalyze = 0x2;
 
 	public static void Start(
 		SQLiteConnection connection, StoreLock storeLock, int cacheSizeMiB, bool migrated,
@@ -30,7 +34,9 @@ internal static class DatabaseMaintenance
 				() => DatabaseMaintenance.Vacuum(connection, name, migrated, log));
 			DatabaseMaintenance.Locked(
 				storeLock, log, $"{name}: optimize failed.",
-				() => connection.Execute("PRAGMA optimize=0x10012"));
+				() => connection.Execute(
+					"PRAGMA optimize=" +
+					$"{OptimizeAllTables | OptimizeLimitAnalysis | OptimizeAnalyze}"));
 		});
 	}
 
