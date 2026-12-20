@@ -176,15 +176,24 @@ public sealed class RosterQueue : IDisposable
 		}
 	}
 
-	internal void ForceResolveForHiddenWithTag(
-		KnownCharacter source, ulong? freeCompanyId, string? freeCompanyName)
+	internal void RecordTagAndBackfill(
+		KnownCharacter known, ulong? freeCompanyId, string? freeCompanyName)
 	{
-		if (source.Data.FreeCompanyTag is { Length: > 0 } tag && freeCompanyId is { } id &&
-			freeCompanyName != null &&
+		if (FreeCompanyTagSighting.From(known, freeCompanyId, this.dataManager) is { } sighting &&
+			this.freeCompanies.RecordTags([sighting])[0] && freeCompanyName != null &&
 			this.characterDirectory.HasHiddenWithFreeCompanyTag(
-				tag, source.Data.HomeWorldId, source.Data.ContentId))
+				sighting.Tag, sighting.WorldId, known.Data.ContentId))
 		{
-			_ = this.ForceResolveFreeCompanyRosterAsync(id, freeCompanyName);
+			_ = this.ForceResolveFreeCompanyRosterAsync(sighting.FreeCompanyId, freeCompanyName);
+		}
+	}
+
+	internal void BackfillByTag(KnownCharacter known)
+	{
+		foreach (var (freeCompanyId, freeCompanyName) in this.freeCompanies.GetFreeCompanies(
+			known.Data.FreeCompanyTag, known.Data.HomeWorldId))
+		{
+			_ = this.ForceResolveFreeCompanyRosterAsync(freeCompanyId, freeCompanyName);
 		}
 	}
 

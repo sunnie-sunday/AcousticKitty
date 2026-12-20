@@ -139,7 +139,6 @@ public sealed class Plugin : IDalamudPlugin
 			this.characterDirectory,
 			this.Configuration,
 			this.GroupSearchService,
-			this.lodestoneCache.FreeCompanies,
 			this.reportImport,
 			this.MemberProfiles,
 			this.RosterQueue,

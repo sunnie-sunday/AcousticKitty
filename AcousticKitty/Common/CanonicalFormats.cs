@@ -16,6 +16,11 @@ namespace AcousticKitty.Common;
 internal static class CharacterKey
 {
 	public static string Build(string name, uint homeWorldId) => $"{name}@{homeWorldId}";
+
+	public static bool SameNameWorld(
+		string name, uint homeWorldId, string otherName, uint otherHomeWorldId) =>
+		homeWorldId == otherHomeWorldId &&
+		string.Equals(name, otherName, StringComparison.OrdinalIgnoreCase);
 }
 
 internal static class FreeCompanyIds

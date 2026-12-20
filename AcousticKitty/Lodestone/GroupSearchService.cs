@@ -180,12 +180,9 @@ public sealed class GroupSearchService(
 		if (profile != null)
 		{
 			this.ApplyFetchedProfile(lodestoneId, profile, fetchedAtUtc);
-			if (characterDirectory.TryGetByLodestoneId(lodestoneId) is { } known &&
-				FreeCompanyTagSighting.From(known, profile.FreeCompanyId, dataManager) is
-					{ } sighting &&
-				freeCompanies.RecordTags([sighting])[0])
+			if (characterDirectory.TryGetByLodestoneId(lodestoneId) is { } known)
 			{
-				rosterQueue.ForceResolveForHiddenWithTag(
+				rosterQueue.RecordTagAndBackfill(
 					known, profile.FreeCompanyId, profile.FreeCompanyName);
 			}
 		}
@@ -494,16 +491,10 @@ public sealed class GroupSearchService(
 
 			if (characterDirectory.TryGetByLodestoneId(entry.CharacterId) is { } matchedByLodestoneId)
 			{
-				var renamed = !string.Equals(
-					matchedByLodestoneId.Data.Name, entry.Name, StringComparison.OrdinalIgnoreCase);
-				if (renamed ||
-					matchedByLodestoneId.Data.HomeWorldId != entry.HomeWorldId)
+				if (CharacterTransferRecorder.RecordIfMoved(
+					characterDirectory, dataManager, matchedByLodestoneId, entry.Name,
+					entry.HomeWorldId))
 				{
-					CharacterTransferRecorder.Record(
-						characterDirectory, dataManager,
-						matchedByLodestoneId.Data.ContentId, matchedByLodestoneId.Data.Name,
-						matchedByLodestoneId.Data.HomeWorldId, matchedByLodestoneId.LastSeenUtc,
-						entry.Name, entry.HomeWorldId, matchedByLodestoneId.LodestoneId);
 					characterDirectory.UpdateNameWorld(
 						matchedByLodestoneId.Data.ContentId, entry.Name, entry.HomeWorldId);
 				}

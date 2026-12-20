@@ -11,19 +11,33 @@ namespace AcousticKitty.Character;
 
 public static class CharacterTransferRecorder
 {
+	public static bool RecordIfMoved(
+		CharacterDirectory characterDirectory,
+		IDataManager dataManager,
+		KnownCharacter? old,
+		string newName,
+		uint newHomeWorldId)
+	{
+		if (old == null ||
+			CharacterKey.SameNameWorld(
+				old.Data.Name, old.Data.HomeWorldId, newName, newHomeWorldId))
+		{
+			return false;
+		}
+
+		CharacterTransferRecorder.Record(characterDirectory, dataManager, old, old.LodestoneId);
+		return true;
+	}
+
 	public static void Record(
 		CharacterDirectory characterDirectory,
 		IDataManager dataManager,
-		ulong contentId,
-		string oldName,
-		uint oldHomeWorldId,
-		DateTime oldLastSeenUtc,
-		string newName,
-		uint newHomeWorldId,
+		KnownCharacter old,
 		ulong? lodestoneId)
 	{
-		var previousWorldName = GameDataResolver.ResolveWorldName(dataManager, oldHomeWorldId);
-		characterDirectory.RecordPastName(contentId, oldName, previousWorldName, oldLastSeenUtc);
+		characterDirectory.RecordPastName(
+			old.Data.ContentId, old.Data.Name,
+			GameDataResolver.ResolveWorldName(dataManager, old.Data.HomeWorldId), old.LastSeenUtc);
 
 		if (lodestoneId == null)
 		{
@@ -31,6 +45,7 @@ public static class CharacterTransferRecorder
 		}
 
 		characterDirectory.SetLookupResult(
-			contentId, lodestoneId, NearbyLookupState.Pending, null, dueAtUtc: DateTime.UtcNow);
+			old.Data.ContentId, lodestoneId, NearbyLookupState.Pending, null,
+			dueAtUtc: DateTime.UtcNow);
 	}
 }

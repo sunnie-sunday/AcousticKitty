@@ -81,10 +81,7 @@ public sealed class ReportImport(
 			return;
 		}
 
-		CharacterTransferRecorder.Record(
-			characterDirectory, dataManager,
-			pin.ContentId, row.Data.Name, row.Data.HomeWorldId, row.LastSeenUtc,
-			pin.Name, pin.HomeWorldId, pin.LodestoneId);
+		CharacterTransferRecorder.Record(characterDirectory, dataManager, row, pin.LodestoneId);
 		characterDirectory.UpdateNameWorld(pin.ContentId, pin.Name, pin.HomeWorldId);
 	}
 
@@ -127,8 +124,7 @@ public sealed class ReportImport(
 		row.LookupState == NearbyLookupState.Transferred && !ReportImport.SameNameWorld(row, pin);
 
 	private static bool SameNameWorld(KnownCharacter row, PinnedCharacter pin) =>
-		string.Equals(row.Data.Name, pin.Name, StringComparison.OrdinalIgnoreCase) &&
-		row.Data.HomeWorldId == pin.HomeWorldId;
+		CharacterKey.SameNameWorld(row.Data.Name, row.Data.HomeWorldId, pin.Name, pin.HomeWorldId);
 
 	private static NearbyLookupState StateOf(PinnedCharacter pin) => pin.LodestoneStatus switch
 	{

@@ -43,7 +43,6 @@ public sealed partial class NearbyCharactersService : IDisposable
 	private readonly CharacterDirectory characterDirectory;
 	private readonly Configuration configuration;
 	private readonly GroupSearchService groupSearch;
-	private readonly FreeCompanyStore freeCompanies;
 	private readonly ReportImport reportImport;
 	private readonly MemberProfileQueue memberProfiles;
 	private readonly RosterQueue rosterQueue;
@@ -91,7 +90,6 @@ public sealed partial class NearbyCharactersService : IDisposable
 		CharacterDirectory characterDirectory,
 		Configuration configuration,
 		GroupSearchService groupSearch,
-		FreeCompanyStore freeCompanies,
 		ReportImport reportImport,
 		MemberProfileQueue memberProfiles,
 		RosterQueue rosterQueue,
@@ -109,7 +107,6 @@ public sealed partial class NearbyCharactersService : IDisposable
 		this.characterDirectory = characterDirectory;
 		this.configuration = configuration;
 		this.groupSearch = groupSearch;
-		this.freeCompanies = freeCompanies;
 		this.reportImport = reportImport;
 		this.memberProfiles = memberProfiles;
 		this.rosterQueue = rosterQueue;
@@ -514,25 +511,10 @@ public sealed partial class NearbyCharactersService : IDisposable
 		this.characterDirectory.QueueRefetch(data.ContentId);
 	}
 
-	private void RecordRenameIfChanged(PlayerLocalData data)
-	{
-		var known = this.characterDirectory.TryGetByContentId(data.ContentId);
-		if (known == null)
-		{
-			return;
-		}
-
-		if (string.Equals(known.Data.Name, data.Name, StringComparison.OrdinalIgnoreCase) &&
-			known.Data.HomeWorldId == data.HomeWorldId)
-		{
-			return;
-		}
-
-		CharacterTransferRecorder.Record(
+	private void RecordRenameIfChanged(PlayerLocalData data) =>
+		CharacterTransferRecorder.RecordIfMoved(
 			this.characterDirectory, this.dataManager,
-			data.ContentId, known.Data.Name, known.Data.HomeWorldId, known.LastSeenUtc,
-			data.Name, data.HomeWorldId, known.LodestoneId);
-	}
+			this.characterDirectory.TryGetByContentId(data.ContentId), data.Name, data.HomeWorldId);
 
 	private void HandleNameReuseIfDetected(PlayerLocalData data, DateTime seenUtc)
 	{
@@ -776,7 +758,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 					lodestoneId.Value, searchEntry.Name, searchEntry.HomeWorldId, DateTime.UtcNow,
 					searchEntry.AvatarUrlHash, searchEntry.FreeCompanyId,
 					searchEntry.FreeCompanyName, freeCompanyKnown: true);
-				this.RecordFreeCompanyTag(
+				this.rosterQueue.RecordTagAndBackfill(
 					known, searchEntry.FreeCompanyId, searchEntry.FreeCompanyName);
 			}
 			else if (profile != null)
@@ -784,7 +766,8 @@ public sealed partial class NearbyCharactersService : IDisposable
 				var fetchedAtUtc = DateTime.UtcNow;
 				this.lodestoneCache.SaveCachedProfile(profile, fetchedAtUtc);
 				this.groupSearch.ApplyFetchedProfile(lodestoneId.Value, profile, fetchedAtUtc);
-				this.RecordFreeCompanyTag(known, profile.FreeCompanyId, profile.FreeCompanyName);
+				this.rosterQueue.RecordTagAndBackfill(
+					known, profile.FreeCompanyId, profile.FreeCompanyName);
 			}
 
 			if (isPrivate || profile is { IsPartiallyPrivate: true, FreeCompanyId: null })
@@ -836,8 +819,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 			.FirstOrDefault();
 
 	private static bool SameNameWorld(LodestoneProfile profile, PlayerLocalData data) =>
-		string.Equals(profile.Name, data.Name, StringComparison.OrdinalIgnoreCase) &&
-		profile.HomeWorldId == data.HomeWorldId;
+		CharacterKey.SameNameWorld(profile.Name, profile.HomeWorldId, data.Name, data.HomeWorldId);
 
 	private bool IsPastNameWorld(LodestoneProfile profile, KnownCharacter known)
 	{
@@ -907,16 +889,6 @@ public sealed partial class NearbyCharactersService : IDisposable
 		}
 	}
 
-	private void RecordFreeCompanyTag(
-		KnownCharacter known, ulong? freeCompanyId, string? freeCompanyName)
-	{
-		if (FreeCompanyTagSighting.From(known, freeCompanyId, this.dataManager) is { } sighting &&
-			this.freeCompanies.RecordTags([sighting])[0])
-		{
-			this.rosterQueue.ForceResolveForHiddenWithTag(known, freeCompanyId, freeCompanyName);
-		}
-	}
-
 	private void CheckUnseenFreeCompany(ulong lodestoneId)
 	{
 		if (this.lodestoneCache.TryGetById(lodestoneId) is
@@ -930,16 +902,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 	{
 		this.characterDirectory.SetLookupResult(
 			known.Data.ContentId, null, NearbyLookupState.NotFound, null);
-		this.TryForceResolveViaKnownFreeCompany(known);
-	}
-
-	private void TryForceResolveViaKnownFreeCompany(KnownCharacter known)
-	{
-		foreach (var (freeCompanyId, freeCompanyName) in this.freeCompanies.GetFreeCompanies(
-			known.Data.FreeCompanyTag, known.Data.HomeWorldId))
-		{
-			_ = this.rosterQueue.ForceResolveFreeCompanyRosterAsync(freeCompanyId, freeCompanyName);
-		}
+		this.rosterQueue.BackfillByTag(known);
 	}
 
 	#endregion
