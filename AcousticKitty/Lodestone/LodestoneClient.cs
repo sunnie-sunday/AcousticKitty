@@ -278,9 +278,7 @@ public sealed class LodestoneClient(IPluginLog log)
 		var stopwatch = Stopwatch.StartNew();
 		using var response = await LodestoneClient
 			.WithNetworkErrorsAsUnavailableAsync(
-				() => client.GetAsync(
-					url, HttpCompletionOption.ResponseHeadersRead, cancellationToken),
-				cancellationToken)
+				() => client.GetAsync(url, cancellationToken), cancellationToken)
 			.ConfigureAwait(false);
 
 		try
@@ -310,9 +308,7 @@ public sealed class LodestoneClient(IPluginLog log)
 		};
 		using var response = await LodestoneClient
 			.WithNetworkErrorsAsUnavailableAsync(
-				() => client.SendAsync(
-					request, HttpCompletionOption.ResponseHeadersRead, cancellationToken),
-				cancellationToken)
+				() => client.SendAsync(request, cancellationToken), cancellationToken)
 			.ConfigureAwait(false);
 		var bytes = await LodestoneClient
 			.WithNetworkErrorsAsUnavailableAsync(
