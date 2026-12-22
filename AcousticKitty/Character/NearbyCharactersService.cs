@@ -46,6 +46,7 @@ public sealed partial class NearbyCharactersService(
 	private static readonly TimeSpan UnloadWriteTimeout = TimeSpan.FromSeconds(5);
 	private static readonly TimeSpan QueueRebuildInterval = TimeSpan.FromSeconds(1);
 	private static readonly TimeSpan NoWorkPollInterval = TimeSpan.FromSeconds(1);
+	private static readonly TimeSpan DrainFailureDelay = TimeSpan.FromSeconds(10);
 
 	internal const int MaxQueueSnapshotSize = 5_000;
 
@@ -107,7 +108,9 @@ public sealed partial class NearbyCharactersService(
 			return;
 		}
 
-		_ = this.DrainQueueAsync();
+		var stop = CancellationTokenSource.CreateLinkedTokenSource(this.disposalCts.Token);
+		this.drainStopCts = stop;
+		_ = Task.Run(() => this.DrainQueueAsync(stop));
 	}
 
 	public void StopSearch()
@@ -575,30 +578,22 @@ public sealed partial class NearbyCharactersService(
 	/// Loop for the profiles queue running one lookup per pass.
 	/// The head of the queue is read again before every lookup to handle priority changes.
 	/// </summary>
-	private async Task DrainQueueAsync()
+	private async Task DrainQueueAsync(CancellationTokenSource stop)
 	{
-		this.drainStopCts = CancellationTokenSource.CreateLinkedTokenSource(this.disposalCts.Token);
-		var cancellationToken = this.drainStopCts.Token;
+		var cancellationToken = stop.Token;
 		try
 		{
-			while (true)
+			while (!cancellationToken.IsCancellationRequested)
 			{
-				await client.WaitUntilAvailableAsync(cancellationToken).ConfigureAwait(false);
-
-				if (await memberProfiles
-					.TryFetchNextAsync(cancellationToken)
-					.ConfigureAwait(false))
+				try
 				{
-					continue;
+					await this.DrainNextAsync(cancellationToken).ConfigureAwait(false);
 				}
-
-				if (this.TryGetNextPending() is { } next)
+				catch (Exception ex) when (ex is not OperationCanceledException ||
+					!cancellationToken.IsCancellationRequested)
 				{
-					await this.ResolveOneAsync(next, cancellationToken).ConfigureAwait(false);
-				}
-				else
-				{
-					await Task.Delay(NoWorkPollInterval, cancellationToken).ConfigureAwait(false);
+					log.Error(ex, "The Lodestone profile queue failed.");
+					await Task.Delay(DrainFailureDelay, cancellationToken).ConfigureAwait(false);
 				}
 			}
 		}
@@ -607,10 +602,28 @@ public sealed partial class NearbyCharactersService(
 		}
 		finally
 		{
-			var stop = this.drainStopCts;
 			this.drainStopCts = null;
-			stop?.Dispose();
+			stop.Dispose();
 			this.drainingFlag = 0;
+		}
+	}
+
+	private async Task DrainNextAsync(CancellationToken cancellationToken)
+	{
+		await client.WaitUntilAvailableAsync(cancellationToken).ConfigureAwait(false);
+
+		if (await memberProfiles.TryFetchNextAsync(cancellationToken).ConfigureAwait(false))
+		{
+			return;
+		}
+
+		if (this.TryGetNextPending() is { } next)
+		{
+			await this.ResolveOneAsync(next, cancellationToken).ConfigureAwait(false);
+		}
+		else
+		{
+			await Task.Delay(NoWorkPollInterval, cancellationToken).ConfigureAwait(false);
 		}
 	}
 
@@ -622,7 +635,7 @@ public sealed partial class NearbyCharactersService(
 		}
 		catch (Exception ex)
 		{
-			log.Error(ex, "Failed to read the Lodestone queue; retrying shortly.");
+			log.Error(ex, "Failed to read the Lodestone queue.");
 			return null;
 		}
 	}
