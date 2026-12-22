@@ -618,38 +618,28 @@ public sealed partial class NearbyCharactersService : IDisposable
 	private async Task DrainQueueAsync()
 	{
 		this.drainStopCts = CancellationTokenSource.CreateLinkedTokenSource(this.disposalCts.Token);
+		var cancellationToken = this.drainStopCts.Token;
 		try
 		{
 			while (true)
 			{
-				await this.client.WaitUntilAvailableAsync(this.drainStopCts.Token).ConfigureAwait(false);
+				await this.client.WaitUntilAvailableAsync(cancellationToken).ConfigureAwait(false);
 
 				if (await this.memberProfiles
-					.TryFetchNextAsync(this.drainStopCts.Token)
+					.TryFetchNextAsync(cancellationToken)
 					.ConfigureAwait(false))
 				{
 					continue;
 				}
 
-				IReadOnlyList<KnownCharacter> pending;
-				try
+				if (this.TryGetNextPending() is { } next)
 				{
-					pending = this.characterDirectory.GetPending(1);
+					await this.ResolveOneAsync(next, cancellationToken).ConfigureAwait(false);
 				}
-				catch (Exception ex)
+				else
 				{
-					this.log.Error(ex, "Failed to read the Lodestone queue; retrying shortly.");
-					await Task.Delay(NoWorkPollInterval, this.drainStopCts.Token).ConfigureAwait(false);
-					continue;
+					await Task.Delay(NoWorkPollInterval, cancellationToken).ConfigureAwait(false);
 				}
-
-				if (pending.Count == 0)
-				{
-					await Task.Delay(NoWorkPollInterval, this.drainStopCts.Token).ConfigureAwait(false);
-					continue;
-				}
-
-				await this.ResolveOneAsync(pending[0], this.drainStopCts.Token).ConfigureAwait(false);
 			}
 		}
 		catch (OperationCanceledException)
@@ -664,121 +654,37 @@ public sealed partial class NearbyCharactersService : IDisposable
 		}
 	}
 
+	private KnownCharacter? TryGetNextPending()
+	{
+		try
+		{
+			return this.characterDirectory.GetPending(1).FirstOrDefault();
+		}
+		catch (Exception ex)
+		{
+			this.log.Error(ex, "Failed to read the Lodestone queue; retrying shortly.");
+			return null;
+		}
+	}
+
 	private async Task ResolveOneAsync(KnownCharacter known, CancellationToken cancellationToken)
 	{
 		var contentId = known.Data.ContentId;
 		this.activeContentIdOrZero = contentId;
-		var worldName = GameDataResolver.ResolveWorldName(this.dataManager, known.Data.HomeWorldId);
-		ulong? lodestoneId = null;
 		try
 		{
 			if (this.echoList.TryGetByContentId(contentId) is { } pin)
 			{
 				this.reportImport.ResolvePin(pin);
-				return;
 			}
-
-			MemberListEntry? searchEntry = null;
-			LodestoneProfile? profile = null;
-			var isPrivate = false;
-			if (known.OverrideLodestoneId is { } overrideId)
+			else if (await this.FindIdAsync(known, cancellationToken).ConfigureAwait(false) is
+				{ } lookup)
 			{
-				try
-				{
-					profile = await this.client
-						.GetProfileAsync(overrideId, this.dataManager, cancellationToken)
-						.ConfigureAwait(false);
-				}
-				catch (LodestoneAccessRestrictedException)
-				{
-					isPrivate = true;
-				}
-
-				if (profile != null && !NearbyCharactersService.SameNameWorld(profile, known.Data))
-				{
-					this.MarkHidden(known);
-					return;
-				}
-
-				lodestoneId = overrideId;
-			}
-			else if (known.LodestoneId is { } existingId)
-			{
-				try
-				{
-					profile = await this.client
-						.GetProfileAsync(existingId, this.dataManager, cancellationToken)
-						.ConfigureAwait(false);
-				}
-				catch (LodestoneAccessRestrictedException)
-				{
-					isPrivate = true;
-				}
-				catch (LodestoneNotFoundException)
-				{
-					this.MarkDeleted(known, existingId);
-					return;
-				}
-
-				lodestoneId = existingId;
-			}
-			else if (this.FindUnheldCachedId(known) is { } cachedId)
-			{
-				(lodestoneId, profile, isPrivate) = await this
-					.VerifyCachedIdAsync(cachedId, known, cancellationToken)
-					.ConfigureAwait(false);
-			}
-
-			if (lodestoneId == null)
-			{
-				searchEntry = await this.client
-					.SearchCharacterAsync(known.Data.Name, worldName, this.dataManager, cancellationToken)
-					.ConfigureAwait(false);
-				if (searchEntry == null)
-				{
-					this.MarkHidden(known);
-					return;
-				}
-
-				lodestoneId = searchEntry.CharacterId;
-			}
-
-			if (!this.characterDirectory.ClaimLodestoneId(
-				contentId, lodestoneId.Value,
-				isPrivate ? NearbyLookupState.AccessRestricted : NearbyLookupState.Found,
-				releaseOthers: false, DateTime.UtcNow))
-			{
-				return;
-			}
-
-			if (searchEntry != null)
-			{
-				this.lodestoneCache.SaveResolvedId(
-					lodestoneId.Value, searchEntry.Name, searchEntry.HomeWorldId, DateTime.UtcNow,
-					searchEntry.AvatarUrlHash, searchEntry.FreeCompanyId,
-					searchEntry.FreeCompanyName, freeCompanyKnown: true);
-				this.rosterQueue.RecordTagAndBackfill(
-					known, searchEntry.FreeCompanyId, searchEntry.FreeCompanyName);
-			}
-			else if (profile != null)
-			{
-				var fetchedAtUtc = DateTime.UtcNow;
-				this.lodestoneCache.SaveCachedProfile(profile, fetchedAtUtc);
-				this.groupSearch.ApplyFetchedProfile(lodestoneId.Value, profile, fetchedAtUtc);
-				this.rosterQueue.RecordTagAndBackfill(
-					known, profile.FreeCompanyId, profile.FreeCompanyName);
-			}
-
-			if (isPrivate || profile is { IsPartiallyPrivate: true, FreeCompanyId: null })
-			{
-				this.CheckUnseenFreeCompany(lodestoneId.Value);
+				this.SaveLookup(known, lookup);
 			}
 		}
-		catch (LodestoneNotFoundException)
-		{
-			this.MarkHidden(known);
-		}
-		catch (LodestoneAccessRestrictedException)
+		catch (Exception ex) when (
+			ex is LodestoneNotFoundException or LodestoneAccessRestrictedException)
 		{
 			this.MarkHidden(known);
 		}
@@ -798,6 +704,106 @@ public sealed partial class NearbyCharactersService : IDisposable
 			this.activeContentIdOrZero = 0;
 			this.MarkNearbyStaleIfListed(contentId);
 			this.RebuildQueueSnapshot();
+		}
+	}
+
+	private async Task<Lookup?> FindIdAsync(
+		KnownCharacter known, CancellationToken cancellationToken)
+	{
+		if (known.OverrideLodestoneId is { } overrideId)
+		{
+			var lookup = await this.FetchByIdAsync(overrideId, cancellationToken)
+				.ConfigureAwait(false);
+			if (lookup.Profile is not { } profile ||
+				NearbyCharactersService.SameNameWorld(profile, known.Data))
+			{
+				return lookup;
+			}
+		}
+		else if (known.LodestoneId is { } storedId)
+		{
+			try
+			{
+				return await this.FetchByIdAsync(storedId, cancellationToken).ConfigureAwait(false);
+			}
+			catch (LodestoneNotFoundException)
+			{
+				this.MarkDeleted(known, storedId);
+				return null;
+			}
+		}
+		else
+		{
+			if (this.FindUnheldCachedId(known) is { } cachedId &&
+				await this.VerifyCachedIdAsync(cachedId, known, cancellationToken)
+					.ConfigureAwait(false) is { } verified)
+			{
+				return verified;
+			}
+
+			var worldName =
+				GameDataResolver.ResolveWorldName(this.dataManager, known.Data.HomeWorldId);
+			if (await this.client
+				.SearchCharacterAsync(
+					known.Data.Name, worldName, this.dataManager, cancellationToken)
+				.ConfigureAwait(false) is { } entry)
+			{
+				return new Lookup(entry.CharacterId, null, false, entry);
+			}
+		}
+
+		this.MarkHidden(known);
+		return null;
+	}
+
+	private async Task<Lookup> FetchByIdAsync(
+		ulong lodestoneId, CancellationToken cancellationToken)
+	{
+		try
+		{
+			var profile = await this.client
+				.GetProfileAsync(lodestoneId, this.dataManager, cancellationToken)
+				.ConfigureAwait(false);
+			return new Lookup(lodestoneId, profile, false);
+		}
+		catch (LodestoneAccessRestrictedException)
+		{
+			return new Lookup(lodestoneId, null, true);
+		}
+	}
+
+	private void SaveLookup(KnownCharacter known, Lookup lookup)
+	{
+		var (lodestoneId, profile, isPrivate, searchEntry) = lookup;
+		if (!this.characterDirectory.ClaimLodestoneId(
+			known.Data.ContentId, lodestoneId,
+			isPrivate ? NearbyLookupState.AccessRestricted : NearbyLookupState.Found,
+			releaseOthers: false, DateTime.UtcNow))
+		{
+			return;
+		}
+
+		if (searchEntry != null)
+		{
+			this.lodestoneCache.SaveResolvedId(
+				lodestoneId, searchEntry.Name, searchEntry.HomeWorldId, DateTime.UtcNow,
+				searchEntry.AvatarUrlHash, searchEntry.FreeCompanyId,
+				searchEntry.FreeCompanyName, freeCompanyKnown: true);
+			this.rosterQueue.RecordTagAndBackfill(
+				known, searchEntry.FreeCompanyId, searchEntry.FreeCompanyName);
+		}
+		else if (profile != null)
+		{
+			var fetchedAtUtc = DateTime.UtcNow;
+			this.lodestoneCache.SaveCachedProfile(profile, fetchedAtUtc);
+			this.groupSearch.ApplyFetchedProfile(lodestoneId, profile, fetchedAtUtc);
+			this.rosterQueue.RecordTagAndBackfill(
+				known, profile.FreeCompanyId, profile.FreeCompanyName);
+		}
+
+		if (isPrivate || profile is { IsPartiallyPrivate: true, FreeCompanyId: null })
+		{
+			this.CheckUnseenFreeCompany(lodestoneId);
 		}
 	}
 
@@ -832,26 +838,21 @@ public sealed partial class NearbyCharactersService : IDisposable
 			?? false;
 	}
 
-	private async Task<(ulong? LodestoneId, LodestoneProfile? Profile, bool IsPrivate)>
-		VerifyCachedIdAsync(
-			ulong cachedId, KnownCharacter known, CancellationToken cancellationToken)
+	private async Task<Lookup?> VerifyCachedIdAsync(
+		ulong cachedId, KnownCharacter known, CancellationToken cancellationToken)
 	{
 		try
 		{
-			var profile = await this.client
-				.GetProfileAsync(cachedId, this.dataManager, cancellationToken)
-				.ConfigureAwait(false);
-			if (NearbyCharactersService.SameNameWorld(profile, known.Data) ||
+			var lookup =
+				await this.FetchByIdAsync(cachedId, cancellationToken).ConfigureAwait(false);
+			if (lookup.Profile is not { } profile ||
+				NearbyCharactersService.SameNameWorld(profile, known.Data) ||
 				this.IsPastNameWorld(profile, known))
 			{
-				return (cachedId, profile, false);
+				return lookup;
 			}
 
 			this.lodestoneCache.SaveCachedProfile(profile, DateTime.UtcNow);
-		}
-		catch (LodestoneAccessRestrictedException)
-		{
-			return (cachedId, null, true);
 		}
 		catch (LodestoneNotFoundException)
 		{
@@ -868,7 +869,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 			}
 		}
 
-		return (null, null, false);
+		return null;
 	}
 
 	private void MarkDeleted(KnownCharacter known, ulong lodestoneId)
@@ -903,6 +904,10 @@ public sealed partial class NearbyCharactersService : IDisposable
 			known.Data.ContentId, null, NearbyLookupState.NotFound, null);
 		this.rosterQueue.BackfillByTag(known);
 	}
+
+	private sealed record Lookup(
+		ulong LodestoneId, LodestoneProfile? Profile, bool IsPrivate,
+		MemberListEntry? SearchEntry = null);
 
 	#endregion
 }
