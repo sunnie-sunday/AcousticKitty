@@ -7,6 +7,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using AcousticKitty.Character;
+using AcousticKitty.Common;
 using AcousticKitty.Lodestone;
 using AcousticKitty.Windows.Views;
 using Dalamud.Bindings.ImGui;
@@ -29,7 +30,7 @@ internal sealed class QueuesTab(Plugin plugin)
 	private readonly FilterCache<RosterFetch> rosterFilterCache = new();
 	private readonly FilterCache<AvatarRequest> avatarFilterCache = new();
 
-	private IReadOnlyList<NearbyMemberViewModel>? profileRowsQueue;
+	private IReadOnlyList<KnownCharacter>? profileRowsQueue;
 	private IReadOnlyList<MemberProfileRequest>? profileRowsMembers;
 	private IReadOnlyList<ProfileQueueRow> profileRows = Array.Empty<ProfileQueueRow>();
 
@@ -159,9 +160,10 @@ internal sealed class QueuesTab(Plugin plugin)
 		this.profileRows = members
 			.Select(request => new ProfileQueueRow(
 				request.Name, request.WorldName, "Lodestone ID", request.LodestoneId))
-			.Concat(queue.Select(member => new ProfileQueueRow(
-				member.KnownCharacter.Data.Name, member.WorldName, "Content ID",
-				member.KnownCharacter.Data.ContentId)))
+			.Concat(queue.Select(known => new ProfileQueueRow(
+				known.Data.Name,
+				GameDataResolver.ResolveWorldName(Plugin.DataManager, known.Data.HomeWorldId),
+				"Content ID", known.Data.ContentId)))
 			.ToArray();
 		this.profileRowsQueue = queue;
 		this.profileRowsMembers = members;

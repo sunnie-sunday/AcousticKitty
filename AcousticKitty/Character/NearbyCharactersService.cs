@@ -74,8 +74,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 
 	private volatile IReadOnlyList<NearbyMemberViewModel> currentlyNearby =
 		Array.Empty<NearbyMemberViewModel>();
-	private volatile IReadOnlyList<NearbyMemberViewModel> queue =
-		Array.Empty<NearbyMemberViewModel>();
+	private volatile IReadOnlyList<KnownCharacter> queue = Array.Empty<KnownCharacter>();
 
 	#region Public API
 
@@ -122,7 +121,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 
 	public IReadOnlyList<NearbyMemberViewModel> CurrentlyNearby => this.currentlyNearby;
 
-	public IReadOnlyList<NearbyMemberViewModel> Queue => this.queue;
+	public IReadOnlyList<KnownCharacter> Queue => this.queue;
 
 	public bool QueueMightHaveMore => this.queue.Count >= MaxQueueSnapshotSize;
 
@@ -551,8 +550,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 			try
 			{
 				var stopwatch = Stopwatch.StartNew();
-				var pending = this.characterDirectory.GetPending(MaxQueueSnapshotSize);
-				this.queue = pending.Select(this.BuildQueueRowViewModel).ToArray();
+				this.queue = this.characterDirectory.GetPending(MaxQueueSnapshotSize);
 				if (this.queue.Count > 0)
 				{
 					this.log.Verbose(
@@ -575,14 +573,6 @@ public sealed partial class NearbyCharactersService : IDisposable
 	{
 		this.lastQueueRebuildUtc = DateTime.MinValue;
 		this.RebuildQueueSnapshot();
-	}
-
-	private NearbyMemberViewModel BuildQueueRowViewModel(KnownCharacter known)
-	{
-		var worldName = GameDataResolver.ResolveWorldName(this.dataManager, known.Data.HomeWorldId);
-		var isSearching = known.Data.ContentId == this.activeContentIdOrZero;
-		return new NearbyMemberViewModel(
-			known, false, null, null, isSearching, worldName, string.Empty);
 	}
 
 	private NearbyMemberViewModel BuildViewModel(KnownCharacter known, NameHistoryLookup history)
