@@ -161,6 +161,7 @@ public sealed class Plugin : IDalamudPlugin
 		PluginInterface.UiBuilder.OpenMainUi += this.ToggleMainUi;
 
 		this.avatarWorldHistoryService.Start();
+		this.NearbyCharactersService.Start();
 	}
 
 	public void Dispose()

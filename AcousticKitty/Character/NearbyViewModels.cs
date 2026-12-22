@@ -23,17 +23,17 @@ public sealed class NearbyMemberViewModel(
 {
 	public KnownCharacter KnownCharacter { get; } = knownCharacter;
 
-	public bool IsPinned { get; internal set; } = isPinned;
+	public bool IsPinned { get; } = isPinned;
 
-	public bool IsConflicted { get; internal set; } = isConflicted;
+	public bool IsConflicted { get; } = isConflicted;
 
-	public LodestoneProfile? Profile { get; internal set; } = profile;
+	public LodestoneProfile? Profile { get; } = profile;
 
-	public DateTime? ProfileParsedAtUtc { get; internal set; } = profileParsedAtUtc;
+	public DateTime? ProfileParsedAtUtc { get; } = profileParsedAtUtc;
 
-	public string? AvatarUrlHash { get; internal set; } = avatarUrlHash;
+	public string? AvatarUrlHash { get; } = avatarUrlHash;
 
-	public bool IsSearching { get; internal set; } = isSearching;
+	public bool IsSearching { get; } = isSearching;
 
 	public string WorldName { get; } = worldName;
 

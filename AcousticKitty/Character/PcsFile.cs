@@ -218,16 +218,16 @@ public sealed partial class NearbyCharactersService
 		var newer = imported
 			.GroupBy(item => item.Data.ContentId)
 			.Select(group => group.MaxBy(item => item.TimeSeenUtc)!)
-			.Where(item => this.characterDirectory.TryGetByContentId(item.Data.ContentId) is not
+			.Where(item => characterDirectory.TryGetByContentId(item.Data.ContentId) is not
 				{ } known || known.LastSeenUtc < item.TimeSeenUtc)
 			.ToHashSet();
 		foreach (var item in newer)
 		{
 			this.RecordRenameIfChanged(
-				this.characterDirectory.TryGetByContentId(item.Data.ContentId), item.Data);
+				characterDirectory.TryGetByContentId(item.Data.ContentId), item.Data);
 		}
 
-		this.characterDirectory.UpsertSnapshots(
+		characterDirectory.UpsertSnapshots(
 			newer.Select(item => this.UpsertRow(item.Data, item.TimeSeenUtc)).ToArray());
 
 		foreach (var item in newer)
@@ -236,17 +236,17 @@ public sealed partial class NearbyCharactersService
 		}
 
 		var older = imported.Where(item => !newer.Contains(item)).ToArray();
-		this.characterDirectory.LowerFirstSeen(
+		characterDirectory.LowerFirstSeen(
 			older.Select(item => (item.Data.ContentId, item.TimeSeenUtc)).ToArray());
 		foreach (var item in older)
 		{
 			this.RecordPastName(item);
 		}
 
-		this.characterDirectory.PromoteMatureConflictHolds(importUtc);
+		characterDirectory.PromoteMatureConflictHolds(importUtc);
 
 		var contentIds = imported.Select(item => item.Data.ContentId).ToArray();
-		this.characterDirectory.PrioritizeForLookup(contentIds, importUtc);
+		characterDirectory.PrioritizeForLookup(contentIds, importUtc);
 
 		var importedViewModels = this.BuildViewModels(contentIds.Distinct());
 		this.ForceQueueRebuild();
@@ -261,16 +261,16 @@ public sealed partial class NearbyCharactersService
 
 	private void RecordPastName(PcsFile.ImportedCharacter item)
 	{
-		if (this.characterDirectory.TryGetByContentId(item.Data.ContentId) is not { } known ||
+		if (characterDirectory.TryGetByContentId(item.Data.ContentId) is not { } known ||
 			CharacterKey.SameNameWorld(
 				known.Data.Name, known.Data.HomeWorldId, item.Data.Name, item.Data.HomeWorldId))
 		{
 			return;
 		}
 
-		this.characterDirectory.RecordPastName(
+		characterDirectory.RecordPastName(
 			item.Data.ContentId, item.Data.Name,
-			GameDataResolver.ResolveWorldName(this.dataManager, item.Data.HomeWorldId),
+			GameDataResolver.ResolveWorldName(dataManager, item.Data.HomeWorldId),
 			item.TimeSeenUtc);
 	}
 }

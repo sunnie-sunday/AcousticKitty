@@ -108,7 +108,13 @@ public sealed record MemberListEntry(
 	uint HomeWorldId,
 	string? AvatarUrlHash,
 	ulong? FreeCompanyId,
-	string? FreeCompanyName);
+	string? FreeCompanyName)
+{
+	public LodestoneProfile ToProfile(bool isPrivate) =>
+		new(
+			this.CharacterId, this.Name, this.HomeWorldId, this.AvatarUrlHash, isPrivate,
+			this.FreeCompanyId, this.FreeCompanyName);
+}
 
 public sealed class LodestoneDataResolutionException(string scrapedText)
 	: Exception($"Could not resolve \"{scrapedText}\" to any known game data.");
