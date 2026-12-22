@@ -262,7 +262,8 @@ public sealed partial class NearbyCharactersService
 	private void RecordPastName(PcsFile.ImportedCharacter item)
 	{
 		if (this.characterDirectory.TryGetByContentId(item.Data.ContentId) is not { } known ||
-			(known.Data.Name == item.Data.Name && known.Data.HomeWorldId == item.Data.HomeWorldId))
+			CharacterKey.SameNameWorld(
+				known.Data.Name, known.Data.HomeWorldId, item.Data.Name, item.Data.HomeWorldId))
 		{
 			return;
 		}
