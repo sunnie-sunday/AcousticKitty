@@ -112,7 +112,7 @@ public sealed partial class CharacterDirectory : IDisposable
 	/// takes the Lodestone ID from other character rows, sending them back to Pending.
 	/// </param>
 	/// <returns>
-	/// <c>false</c> when the row was put on hold.
+	/// <c>false</c> when the row was put on hold, or when another Lodestone ID was typed.
 	/// </returns>
 	public bool ClaimLodestoneId(
 		ulong contentId,
@@ -121,11 +121,17 @@ public sealed partial class CharacterDirectory : IDisposable
 		bool releaseOthers,
 		DateTime nowUtc,
 		DateTime? dueAtUtc = null,
-		bool clearOverride = true)
+		bool clearOverride = true,
+		KnownCharacter? lookedUp = null)
 	{
 		var claimed = false;
 		this.WriteAssigning(assigned => this.connection.RunInTransaction(() =>
 		{
+			if (this.IsOverrideChanged(lookedUp))
+			{
+				return;
+			}
+
 			var others = this.FindOtherHolders(lodestoneId, contentId, limit: -1);
 			if (others.Count > 0 && !releaseOthers)
 			{
@@ -239,9 +245,15 @@ public sealed partial class CharacterDirectory : IDisposable
 
 	public void SetLookupResult(
 		ulong contentId, ulong? lodestoneId, NearbyLookupState state, string? errorMessage,
-		bool clearOverride = true, DateTime? dueAtUtc = null) =>
-		this.WriteAssigning(assigned => this.SetLookupResultRow(
-			assigned, contentId, lodestoneId, state, errorMessage, clearOverride, dueAtUtc));
+		bool clearOverride = true, DateTime? dueAtUtc = null, KnownCharacter? lookedUp = null) =>
+		this.WriteAssigning(assigned =>
+		{
+			if (!this.IsOverrideChanged(lookedUp))
+			{
+				this.SetLookupResultRow(
+					assigned, contentId, lodestoneId, state, errorMessage, clearOverride, dueAtUtc);
+			}
+		});
 
 	public void QueueOverride(ulong contentId, ulong lodestoneId, DateTime dueAtUtc) =>
 		this.Write(() =>
@@ -398,6 +410,11 @@ public sealed partial class CharacterDirectory : IDisposable
 				assigned, holder, null, NearbyLookupState.Pending, null, false, nowUtc);
 		}
 	}
+
+	private bool IsOverrideChanged(KnownCharacter? lookedUp) =>
+		lookedUp != null &&
+		this.connection.Find<KnownCharacterRow>((long)lookedUp.Data.ContentId) is { } row &&
+		row.OverrideLodestoneId != (long?)lookedUp.OverrideLodestoneId;
 
 	private void SetLookupResultRow(
 		List<ulong> assigned, ulong contentId, ulong? lodestoneId, NearbyLookupState state,

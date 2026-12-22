@@ -670,7 +670,7 @@ public sealed partial class NearbyCharactersService(
 			log.Error(ex, "Failed to resolve a nearby character's Lodestone profile.");
 			characterDirectory.SetLookupResult(
 				contentId, known.LodestoneId, NearbyLookupState.Pending, ex.Message,
-				clearOverride: false);
+				clearOverride: false, lookedUp: known);
 		}
 		finally
 		{
@@ -683,17 +683,14 @@ public sealed partial class NearbyCharactersService(
 	private async Task<Lookup?> FindIdAsync(
 		KnownCharacter known, CancellationToken cancellationToken)
 	{
-		if (known.OverrideLodestoneId is { } overrideId)
+		if (known.OverrideLodestoneId is { } overrideId &&
+			await this.VerifyOverrideAsync(overrideId, known, cancellationToken)
+				.ConfigureAwait(false) is { } typed)
 		{
-			var lookup = await this.FetchByIdAsync(overrideId, cancellationToken)
-				.ConfigureAwait(false);
-			if (lookup.Profile is not { } profile ||
-				NearbyCharactersService.SameNameWorld(profile, known.Data))
-			{
-				return lookup;
-			}
+			return typed;
 		}
-		else if (known.LodestoneId is { } storedId)
+
+		if (known.LodestoneId is { } storedId)
 		{
 			try
 			{
@@ -729,6 +726,27 @@ public sealed partial class NearbyCharactersService(
 		return null;
 	}
 
+	private async Task<Lookup?> VerifyOverrideAsync(
+		ulong overrideId, KnownCharacter known, CancellationToken cancellationToken)
+	{
+		try
+		{
+			var lookup =
+				await this.FetchByIdAsync(overrideId, cancellationToken).ConfigureAwait(false);
+			if (lookup.Profile is not { } profile ||
+				NearbyCharactersService.SameNameWorld(profile, known.Data))
+			{
+				return lookup;
+			}
+		}
+		catch (LodestoneNotFoundException)
+		{
+		}
+
+		log.Information($"Skipped wrong Lodestone ID {overrideId} for {known.Data.Name}.");
+		return null;
+	}
+
 	private async Task<Lookup> FetchByIdAsync(
 		ulong lodestoneId, CancellationToken cancellationToken)
 	{
@@ -751,7 +769,7 @@ public sealed partial class NearbyCharactersService(
 		if (!characterDirectory.ClaimLodestoneId(
 			known.Data.ContentId, lodestoneId,
 			isPrivate ? NearbyLookupState.AccessRestricted : NearbyLookupState.Found,
-			releaseOthers: false, DateTime.UtcNow))
+			releaseOthers: false, DateTime.UtcNow, lookedUp: known))
 		{
 			return;
 		}
@@ -845,7 +863,7 @@ public sealed partial class NearbyCharactersService(
 	private void MarkDeleted(KnownCharacter known, ulong lodestoneId)
 	{
 		characterDirectory.SetLookupResult(
-			known.Data.ContentId, lodestoneId, NearbyLookupState.Deleted, null);
+			known.Data.ContentId, lodestoneId, NearbyLookupState.Deleted, null, lookedUp: known);
 		log.Information($"{known.Data.Name} was deleted from The Lodestone ({lodestoneId}).");
 	}
 
@@ -871,7 +889,7 @@ public sealed partial class NearbyCharactersService(
 	private void MarkHidden(KnownCharacter known)
 	{
 		characterDirectory.SetLookupResult(
-			known.Data.ContentId, null, NearbyLookupState.NotFound, null);
+			known.Data.ContentId, null, NearbyLookupState.NotFound, null, lookedUp: known);
 		rosterQueue.BackfillByTag(known);
 	}
 
