@@ -223,7 +223,8 @@ public sealed partial class NearbyCharactersService
 			.ToHashSet();
 		foreach (var item in newer)
 		{
-			this.RecordRenameIfChanged(item.Data);
+			this.RecordRenameIfChanged(
+				this.characterDirectory.TryGetByContentId(item.Data.ContentId), item.Data);
 		}
 
 		this.characterDirectory.UpsertSnapshots(

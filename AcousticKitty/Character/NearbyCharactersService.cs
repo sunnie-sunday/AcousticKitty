@@ -418,8 +418,9 @@ public sealed partial class NearbyCharactersService : IDisposable
 	{
 		foreach (var (data, _) in sightings)
 		{
-			this.RecordRenameIfChanged(data);
-			this.RefetchIfFreeCompanyTagChanged(data);
+			var known = this.characterDirectory.TryGetByContentId(data.ContentId);
+			this.RecordRenameIfChanged(known, data);
+			this.RefetchIfFreeCompanyTagChanged(known, data);
 		}
 
 		this.characterDirectory.UpsertSnapshots(sightings
@@ -487,12 +488,9 @@ public sealed partial class NearbyCharactersService : IDisposable
 			CustomizeEncoding.Encode(character.Customize.ToArray()));
 	}
 
-	private void RefetchIfFreeCompanyTagChanged(PlayerLocalData data)
+	private void RefetchIfFreeCompanyTagChanged(KnownCharacter? known, PlayerLocalData data)
 	{
-		if (this.characterDirectory.TryGetByContentId(data.ContentId) is not {
-			LookupState: NearbyLookupState.Found,
-			LodestoneId: not null,
-		} known ||
+		if (known is not { LookupState: NearbyLookupState.Found, LodestoneId: not null } ||
 			known.Data.HomeWorldId != data.HomeWorldId ||
 			known.Data.FreeCompanyTag == data.FreeCompanyTag ||
 			(data.FreeCompanyTag == null &&
@@ -504,10 +502,9 @@ public sealed partial class NearbyCharactersService : IDisposable
 		this.characterDirectory.QueueRefetch(data.ContentId);
 	}
 
-	private void RecordRenameIfChanged(PlayerLocalData data) =>
+	private void RecordRenameIfChanged(KnownCharacter? known, PlayerLocalData data) =>
 		CharacterTransferRecorder.RecordIfMoved(
-			this.characterDirectory, this.dataManager,
-			this.characterDirectory.TryGetByContentId(data.ContentId), data.Name, data.HomeWorldId);
+			this.characterDirectory, this.dataManager, known, data.Name, data.HomeWorldId);
 
 	private void HandleNameReuseIfDetected(PlayerLocalData data, DateTime seenUtc)
 	{
