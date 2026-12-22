@@ -6,6 +6,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -15,6 +16,7 @@ using AcousticKitty.Echo;
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.ClientState.Objects.Enums;
 using Dalamud.Game.ClientState.Objects.SubKinds;
+using Dalamud.Game.ClientState.Objects.Types;
 using Dalamud.Plugin.Services;
 using NativeCharacter = FFXIVClientStructs.FFXIV.Client.Game.Character.Character;
 
@@ -156,14 +158,8 @@ public sealed partial class NearbyCharactersService : IDisposable
 			{
 				this.characterDirectory.QueueOverride(contentId, lodestoneId, queuedAtUtc);
 				this.MarkNearbyStaleIfListed(contentId);
-
-				this.lastQueueRebuildUtc = DateTime.MinValue;
-				this.RebuildQueueSnapshot();
-
-				if (this.configuration.NearbySearchMode == QueueMode.Auto)
-				{
-					this.RunSearchOnce();
-				}
+				this.ForceQueueRebuild();
+				this.RunSearchIfAuto();
 			}
 			catch (Exception ex)
 			{
@@ -189,45 +185,40 @@ public sealed partial class NearbyCharactersService : IDisposable
 	private void OnFrameworkUpdate(IFramework unused)
 	{
 		var now = DateTime.UtcNow;
-		if (!this.playerState.IsLoaded || this.objectTable.LocalPlayer is not { } localPlayer ||
-			this.condition[ConditionFlag.BetweenAreas] ||
-			this.condition[ConditionFlag.BetweenAreas51])
+		if (this.playerState.IsLoaded && this.objectTable.LocalPlayer is { } localPlayer &&
+			!this.condition[ConditionFlag.BetweenAreas] &&
+			!this.condition[ConditionFlag.BetweenAreas51])
 		{
-			this.FlushIfDue(now);
-			return;
+			// Duty Recorder playback skip was compared to PlayerTrack: https://github.com/kalilistic/PlayerTrack
+			if (this.condition[ConditionFlag.DutyRecorderPlayback])
+			{
+				this.DepartAll();
+			}
+			else
+			{
+				this.Scan(localPlayer.EntityId, now);
+			}
 		}
 
-		// Duty Recorder playback skip was compared to PlayerTrack: https://github.com/kalilistic/PlayerTrack
-		if (this.condition[ConditionFlag.DutyRecorderPlayback])
-		{
-			this.DepartAll();
-			this.FlushIfDue(now);
-			return;
-		}
+		this.FlushIfDue(now);
+	}
 
+	private void Scan(uint localEntityId, DateTime nowUtc)
+	{
 		var territoryId = this.clientState.TerritoryType;
-		if (now - this.lastPresenceCheckUtc >= PresenceInterval)
+		if (nowUtc - this.lastPresenceCheckUtc >= PresenceInterval)
 		{
-			this.lastPresenceCheckUtc = now;
-			this.CheckPresence(localPlayer.EntityId, territoryId, now);
+			this.lastPresenceCheckUtc = nowUtc;
+			this.CheckPresence(localEntityId, territoryId, nowUtc);
 		}
 
-		if (!this.processing.IsCompleted)
+		if (this.processing.IsCompleted &&
+			(nowUtc - this.lastRefreshUtc >= RefreshInterval ||
+				territoryId != this.refreshedTerritoryId))
 		{
-			return;
-		}
-
-		if (now - this.lastRefreshUtc >= RefreshInterval ||
-			territoryId != this.refreshedTerritoryId)
-		{
-			this.lastRefreshUtc = now;
-			this.lastFlushUtc = now;
+			this.lastRefreshUtc = nowUtc;
 			this.refreshedTerritoryId = territoryId;
-			this.RefreshAll(localPlayer.EntityId, territoryId, now);
-		}
-		else
-		{
-			this.FlushIfDue(now);
+			this.RefreshAll(localEntityId, territoryId, nowUtc);
 		}
 	}
 
@@ -238,8 +229,8 @@ public sealed partial class NearbyCharactersService : IDisposable
 		this.presentOrder.Clear();
 		foreach (var gameObject in this.objectTable.PlayerObjects)
 		{
-			if (gameObject.ObjectKind != ObjectKind.Pc || gameObject.EntityId == localEntityId ||
-				gameObject is not IPlayerCharacter character)
+			if (!NearbyCharactersService.IsOtherPlayer(
+				gameObject, localEntityId, out var character))
 			{
 				continue;
 			}
@@ -317,14 +308,7 @@ public sealed partial class NearbyCharactersService : IDisposable
 			return;
 		}
 
-		this.lastFlushUtc = nowUtc;
-		this.isNearbyStale = false;
-		var sightings = this.pendingSightings.ToArray();
-		var departures = this.pendingDepartures.ToArray();
-		this.pendingSightings.Clear();
-		this.pendingDepartures.Clear();
-		this.processing = this.ProcessScanAsync(
-			sightings, departures, this.inRangeOrder.ToArray(), nowUtc);
+		this.StartWrite(this.pendingSightings.ToArray(), nowUtc);
 	}
 
 	private void RefreshAll(uint localEntityId, uint territoryId, DateTime refreshUtc)
@@ -332,30 +316,40 @@ public sealed partial class NearbyCharactersService : IDisposable
 		var snapshots = new List<(PlayerLocalData Data, DateTime SeenUtc)>();
 		foreach (var gameObject in this.objectTable.PlayerObjects)
 		{
-			if (gameObject.ObjectKind != ObjectKind.Pc || gameObject.EntityId == localEntityId)
+			if (NearbyCharactersService.IsOtherPlayer(
+					gameObject, localEntityId, out var character) &&
+				NearbyCharactersService.SnapshotCharacter(character, territoryId) is
+					{ ContentId: not 0 } data)
 			{
-				continue;
+				snapshots.Add((data, refreshUtc));
 			}
-
-			if (gameObject is not IPlayerCharacter character ||
-				NearbyCharactersService.SnapshotCharacter(character, territoryId) is not { } data ||
-				data.ContentId == 0)
-			{
-				continue;
-			}
-
-			snapshots.Add((data, refreshUtc));
 		}
 
 		var refreshed = snapshots.Select(sighting => sighting.Data.ContentId).ToHashSet();
 		snapshots.AddRange(
 			this.pendingSightings.Where(sighting => !refreshed.Contains(sighting.Data.ContentId)));
+		this.StartWrite(snapshots, refreshUtc);
+	}
+
+	private void StartWrite(
+		IReadOnlyList<(PlayerLocalData Data, DateTime SeenUtc)> sightings, DateTime nowUtc)
+	{
 		var departures = this.pendingDepartures.ToArray();
 		this.pendingSightings.Clear();
 		this.pendingDepartures.Clear();
 		this.isNearbyStale = false;
+		this.lastFlushUtc = nowUtc;
 		this.processing = this.ProcessScanAsync(
-			snapshots, departures, this.inRangeOrder.ToArray(), refreshUtc);
+			sightings, departures, this.inRangeOrder.ToArray(), nowUtc);
+	}
+
+	private static bool IsOtherPlayer(
+		IGameObject gameObject, uint localEntityId,
+		[NotNullWhen(true)] out IPlayerCharacter? character)
+	{
+		character = gameObject as IPlayerCharacter;
+		return character != null && gameObject.ObjectKind == ObjectKind.Pc &&
+			gameObject.EntityId != localEntityId;
 	}
 
 	/// <summary>
@@ -390,7 +384,14 @@ public sealed partial class NearbyCharactersService : IDisposable
 		try
 		{
 			await Task.Run(
-					() => this.ProcessScan(sightings, departures, nearby, scanUtc),
+					() =>
+					{
+						this.WriteSightings(sightings, departures);
+						this.characterDirectory.PromoteMatureConflictHolds(scanUtc);
+						this.RebuildNearby(nearby);
+						this.RebuildQueueSnapshot();
+						this.RunSearchIfAuto();
+					},
 					this.disposalCts.Token)
 				.ConfigureAwait(false);
 		}
@@ -403,16 +404,8 @@ public sealed partial class NearbyCharactersService : IDisposable
 		}
 	}
 
-	private void ProcessScan(
-		IReadOnlyList<(PlayerLocalData Data, DateTime SeenUtc)> sightings,
-		IReadOnlyList<(ulong ContentId, DateTime LastSeenUtc)> departures,
-		IReadOnlyList<(ulong ContentId, byte Distance)> nearby, DateTime scanUtc)
+	private void RunSearchIfAuto()
 	{
-		this.WriteSightings(sightings, departures);
-		this.characterDirectory.PromoteMatureConflictHolds(scanUtc);
-		this.RebuildNearby(nearby);
-		this.RebuildQueueSnapshot();
-
 		if (this.configuration.NearbySearchMode == QueueMode.Auto)
 		{
 			this.RunSearchOnce();
@@ -423,15 +416,15 @@ public sealed partial class NearbyCharactersService : IDisposable
 		IReadOnlyList<(PlayerLocalData Data, DateTime SeenUtc)> sightings,
 		IReadOnlyList<(ulong ContentId, DateTime LastSeenUtc)> departures)
 	{
-		var rows = sightings.Select(sighting =>
+		foreach (var (data, _) in sightings)
 		{
-			this.RecordRenameIfChanged(sighting.Data);
-			this.RefetchIfFreeCompanyTagChanged(sighting.Data);
-			return (
-				sighting.Data, sighting.SeenUtc,
-				GameDataResolver.IsFreeCompanyTagShown(this.dataManager, sighting.Data));
-		}).ToArray();
-		this.characterDirectory.UpsertSnapshots(rows);
+			this.RecordRenameIfChanged(data);
+			this.RefetchIfFreeCompanyTagChanged(data);
+		}
+
+		this.characterDirectory.UpsertSnapshots(sightings
+			.Select(sighting => this.UpsertRow(sighting.Data, sighting.SeenUtc))
+			.ToArray());
 
 		foreach (var (data, seenUtc) in sightings)
 		{
@@ -442,24 +435,24 @@ public sealed partial class NearbyCharactersService : IDisposable
 		this.characterDirectory.RecordDepartures(departures);
 	}
 
-	private void RebuildNearby(IReadOnlyList<(ulong ContentId, byte Distance)> nearby)
+	private (PlayerLocalData, DateTime, bool) UpsertRow(PlayerLocalData data, DateTime seenUtc) =>
+		(data, seenUtc, GameDataResolver.IsFreeCompanyTagShown(this.dataManager, data));
+
+	private void RebuildNearby(IReadOnlyList<(ulong ContentId, byte Distance)> nearby) =>
+		this.currentlyNearby = this.BuildViewModels(
+			nearby.OrderBy(member => member.Distance).Select(member => member.ContentId));
+
+	private NearbyMemberViewModel[] BuildViewModels(IEnumerable<ulong> contentIds)
 	{
-		var nearbyKnown = nearby
-			.OrderBy(member => member.Distance)
-			.Select(member => this.characterDirectory.TryGetByContentId(member.ContentId))
+		var rows = contentIds
+			.Select(this.characterDirectory.TryGetByContentId)
 			.OfType<KnownCharacter>()
 			.ToArray();
 		var history = NameHistoryLookup.Load(
 			this.characterDirectory, this.lodestoneCache, this.dataManager,
-			nearbyKnown.Select(known => known.Data.ContentId),
-			nearbyKnown.Select(known => known.LodestoneId).OfType<ulong>());
-		var liveList = new List<NearbyMemberViewModel>(nearbyKnown.Length);
-		foreach (var known in nearbyKnown)
-		{
-			liveList.Add(this.BuildViewModel(known, history));
-		}
-
-		this.currentlyNearby = liveList;
+			rows.Select(known => known.Data.ContentId),
+			rows.Select(known => known.LodestoneId).OfType<ulong>());
+		return rows.Select(known => this.BuildViewModel(known, history)).ToArray();
 	}
 
 	private static unsafe PlayerLocalData? SnapshotCharacter(
@@ -579,6 +572,12 @@ public sealed partial class NearbyCharactersService : IDisposable
 				Interlocked.Exchange(ref this.queueRebuildInFlight, 0);
 			}
 		});
+	}
+
+	private void ForceQueueRebuild()
+	{
+		this.lastQueueRebuildUtc = DateTime.MinValue;
+		this.RebuildQueueSnapshot();
 	}
 
 	private NearbyMemberViewModel BuildQueueRowViewModel(KnownCharacter known)

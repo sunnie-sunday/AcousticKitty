@@ -221,14 +221,13 @@ public sealed partial class NearbyCharactersService
 			.Where(item => this.characterDirectory.TryGetByContentId(item.Data.ContentId) is not
 				{ } known || known.LastSeenUtc < item.TimeSeenUtc)
 			.ToHashSet();
-		var rows = newer.Select(item =>
+		foreach (var item in newer)
 		{
 			this.RecordRenameIfChanged(item.Data);
-			return (item.Data, item.TimeSeenUtc,
-				GameDataResolver.IsFreeCompanyTagShown(this.dataManager, item.Data));
-		}).ToArray();
+		}
 
-		this.characterDirectory.UpsertSnapshots(rows);
+		this.characterDirectory.UpsertSnapshots(
+			newer.Select(item => this.UpsertRow(item.Data, item.TimeSeenUtc)).ToArray());
 
 		foreach (var item in newer)
 		{
@@ -248,28 +247,9 @@ public sealed partial class NearbyCharactersService
 		var contentIds = imported.Select(item => item.Data.ContentId).ToArray();
 		this.characterDirectory.PrioritizeForLookup(contentIds, importUtc);
 
-		var importedKnown = contentIds
-			.Distinct()
-			.Select(contentId => this.characterDirectory.TryGetByContentId(contentId))
-			.OfType<KnownCharacter>()
-			.ToArray();
-		var history = NameHistoryLookup.Load(
-			this.characterDirectory, this.lodestoneCache, this.dataManager,
-			importedKnown.Select(known => known.Data.ContentId),
-			importedKnown.Select(known => known.LodestoneId).OfType<ulong>());
-		var importedViewModels = new List<NearbyMemberViewModel>(importedKnown.Length);
-		foreach (var known in importedKnown)
-		{
-			importedViewModels.Add(this.BuildViewModel(known, history));
-		}
-
-		this.lastQueueRebuildUtc = DateTime.MinValue;
-		this.RebuildQueueSnapshot();
-
-		if (this.configuration.NearbySearchMode == QueueMode.Auto)
-		{
-			this.RunSearchOnce();
-		}
+		var importedViewModels = this.BuildViewModels(contentIds.Distinct());
+		this.ForceQueueRebuild();
+		this.RunSearchIfAuto();
 
 		var importedIds = new HashSet<ulong>(contentIds);
 		return this.currentlyNearby
