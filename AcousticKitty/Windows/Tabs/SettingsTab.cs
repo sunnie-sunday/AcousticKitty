@@ -13,6 +13,12 @@ internal sealed class SettingsTab(Plugin plugin)
 	{
 		var configuration = plugin.Configuration;
 
+		this.DrawAlerts(configuration);
+
+		ImGui.Spacing();
+		ImGui.Separator();
+		ImGui.Spacing();
+
 		ImGui.TextUnformatted("Lodestone queue mode");
 		ImGui.Spacing();
 
@@ -33,7 +39,7 @@ internal sealed class SettingsTab(Plugin plugin)
 
 		ImGui.BeginDisabled();
 		ImGui.TextWrapped(
-			"Manual looks up characters when using \"Start Lodestone queue\" on the Queue tab.");
+			"Manual looks up characters when using \"Start Lodestone queue\" on the Queues tab.");
 		ImGui.TextWrapped("Auto looks up every nearby player passively in the background.");
 		ImGui.EndDisabled();
 
@@ -62,9 +68,44 @@ internal sealed class SettingsTab(Plugin plugin)
 
 		ImGui.BeginDisabled();
 		ImGui.TextWrapped(
-			"Manual fetches background rosters when using \"Start roster queue\" on the Queue tab.");
+			"Manual fetches background rosters when using \"Start roster queue\" on the Queues tab.");
 		ImGui.TextWrapped(
 			"Auto fetches them passively in the background to find hidden characters.");
+		ImGui.EndDisabled();
+	}
+
+	private void DrawAlerts(Configuration configuration)
+	{
+		ImGui.TextUnformatted("Stalker alerts");
+		ImGui.Spacing();
+
+		var inChat = configuration.AlertInChat;
+		if (ImGui.Checkbox("Chat message", ref inChat))
+		{
+			configuration.AlertInChat = inChat;
+			configuration.Save();
+		}
+
+		ImGui.SameLine();
+		var notification = configuration.AlertNotification;
+		if (ImGui.Checkbox("Notification", ref notification))
+		{
+			configuration.AlertNotification = notification;
+			configuration.Save();
+		}
+
+		ImGui.SameLine();
+		ImGui.BeginDisabled(!plugin.StalkerAlert.IsEnabled);
+		if (ImGui.Button("Test alert"))
+		{
+			plugin.StalkerAlert.Show("Test Character", "World");
+		}
+
+		ImGui.EndDisabled();
+
+		ImGui.BeginDisabled();
+		ImGui.TextWrapped(
+			"Warns you once per zone when a known stalker is nearby. Only you can see it.");
 		ImGui.EndDisabled();
 	}
 }

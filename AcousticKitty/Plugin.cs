@@ -32,6 +32,9 @@ public sealed class Plugin : IDalamudPlugin
 	[PluginService] internal static IFramework Framework { get; private set; } = null!;
 	[PluginService] internal static ITextureProvider TextureProvider { get; private set; } = null!;
 	[PluginService] internal static IDataManager DataManager { get; private set; } = null!;
+	[PluginService] internal static IChatGui ChatGui { get; private set; } = null!;
+	[PluginService]
+	internal static INotificationManager NotificationManager { get; private set; } = null!;
 	[PluginService] internal static IPluginLog Log { get; private set; } = null!;
 
 	#endregion
@@ -52,6 +55,7 @@ public sealed class Plugin : IDalamudPlugin
 	internal NearbyCharactersService NearbyCharactersService { get; }
 	internal DatabaseOverviewService DatabaseOverviewService { get; }
 	internal EchoList EchoList { get; }
+	internal StalkerAlert StalkerAlert { get; }
 	internal MemberProfileQueue MemberProfiles { get; }
 	internal RosterQueue RosterQueue { get; }
 
@@ -81,6 +85,8 @@ public sealed class Plugin : IDalamudPlugin
 			this.LodestoneClient = new LodestoneClient(Log);
 			this.EchoList =
 				new EchoList(PluginInterface.AssemblyLocation.DirectoryName!, DataManager, Log);
+			this.StalkerAlert = new StalkerAlert(
+				this.EchoList, this.Configuration, ChatGui, NotificationManager, DataManager);
 			this.reportImport = new ReportImport(
 				this.EchoList, this.characterDirectory, this.lodestoneCache, DataManager, Log);
 			this.reportImport.ApplyOnce(this.Configuration);
@@ -120,6 +126,7 @@ public sealed class Plugin : IDalamudPlugin
 				this.LodestoneClient,
 				this.lodestoneCache,
 				this.EchoList,
+				this.StalkerAlert,
 				this.characterDirectory,
 				this.Configuration,
 				this.GroupSearchService,

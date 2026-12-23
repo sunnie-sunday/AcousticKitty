@@ -32,6 +32,7 @@ public sealed partial class NearbyCharactersService(
 	ILodestoneClient client,
 	LodestoneCache lodestoneCache,
 	EchoList echoList,
+	StalkerAlert stalkerAlert,
 	CharacterDirectory characterDirectory,
 	Configuration configuration,
 	GroupSearchService groupSearch,
@@ -160,7 +161,11 @@ public sealed partial class NearbyCharactersService(
 
 	#region Private Implementation
 
-	private void OnLogout(int type, int code) => this.DepartAll();
+	private void OnLogout(int type, int code)
+	{
+		this.DepartAll();
+		stalkerAlert.Reset();
+	}
 
 	private void OnFrameworkUpdate(IFramework unused)
 	{
@@ -221,6 +226,8 @@ public sealed partial class NearbyCharactersService(
 			{
 				continue;
 			}
+
+			stalkerAlert.Check(contentId, character, territoryId);
 
 			var fingerprint = NearbyCharactersService.Fingerprint(native);
 			var wasInRange = this.inRange.TryGetValue(contentId, out var seenFingerprint);
