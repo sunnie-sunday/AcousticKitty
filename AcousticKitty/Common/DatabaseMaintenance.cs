@@ -35,7 +35,7 @@ internal static class DatabaseMaintenance
 			DatabaseMaintenance.Locked(
 				storeLock, log, $"{name}: optimize failed.",
 				() => connection.Execute(
-					"PRAGMA optimize=" +
+					"PRAGMA main.optimize=" +
 					$"{OptimizeAllTables | OptimizeLimitAnalysis | OptimizeAnalyze}"));
 		});
 	}
