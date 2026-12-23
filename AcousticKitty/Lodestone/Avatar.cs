@@ -11,6 +11,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Dalamud.Interface.Textures;
 using Dalamud.Interface.Textures.TextureWraps;
 using Dalamud.Plugin.Services;
 
@@ -196,8 +197,10 @@ public sealed class AvatarTextureCache(
 	ILodestoneClient client, ITextureProvider textureProvider, AvatarRequestBoard requests)
 	: IDisposable
 {
-	private const int MaxCachedTextures = 5_000;
+	private const int MaxCachedTextures = 768;
+	private const int MaxTextureSize = 64;
 
+	private readonly CancellationTokenSource disposalCts = new();
 	private readonly Dictionary<string, (Task<IDalamudTextureWrap?> Task, LinkedListNode<string> Node)>
 		cache = new();
 
@@ -205,12 +208,12 @@ public sealed class AvatarTextureCache(
 	private readonly object gate = new();
 
 	public Task<IDalamudTextureWrap?> GetOrFetchAsync(
-		AvatarRequest request, CancellationToken cancellationToken) =>
-		this.GetOrFetchAsync(request.Url, request, cancellationToken);
+		AvatarRequest request, CancellationToken? cancellationToken = null) =>
+		this.GetOrFetchAsync(
+			request.Url, request, cancellationToken ?? this.disposalCts.Token);
 
-	public Task<IDalamudTextureWrap?> GetOrFetchAsync(
-		string url, CancellationToken cancellationToken) =>
-		this.GetOrFetchAsync(url, null, cancellationToken);
+	public Task<IDalamudTextureWrap?> GetOrFetchAsync(string url) =>
+		this.GetOrFetchAsync(url, null, this.disposalCts.Token);
 
 	private Task<IDalamudTextureWrap?> GetOrFetchAsync(
 		string url, AvatarRequest? request, CancellationToken cancellationToken)
@@ -238,20 +241,29 @@ public sealed class AvatarTextureCache(
 		string url,
 		CancellationToken cancellationToken)
 	{
-		var bytes = await client
-			.GetAvatarBytesAsync(url, highPriority: true, cancellationToken)
-			.ConfigureAwait(false);
 		try
 		{
-			return await textureProvider
+			var bytes = await client
+				.GetAvatarBytesAsync(url, highPriority: true, cancellationToken)
+				.ConfigureAwait(false);
+			var texture = await textureProvider
 				.CreateFromImageAsync(bytes, url, cancellationToken)
 				.ConfigureAwait(false);
+			return texture.Width <= MaxTextureSize
+				? texture
+				: await textureProvider
+					.CreateFromExistingTextureAsync(
+						texture,
+						new TextureModificationArgs
+						{
+							NewWidth = MaxTextureSize,
+							NewHeight = MaxTextureSize,
+						},
+						leaveWrapOpen: false, url, cancellationToken)
+					.ConfigureAwait(false);
 		}
-		catch (OperationCanceledException)
-		{
-			throw;
-		}
-		catch
+		catch (Exception ex) when (
+			ex is not (OperationCanceledException or LodestoneUnavailableException))
 		{
 			return null;
 		}
@@ -309,6 +321,7 @@ public sealed class AvatarTextureCache(
 
 	public void Dispose()
 	{
+		this.disposalCts.Cancel();
 		lock (this.gate)
 		{
 			foreach (var entry in this.cache.Values)

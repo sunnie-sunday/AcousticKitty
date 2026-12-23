@@ -7,7 +7,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
-using System.Threading;
 using AcousticKitty.Character;
 using AcousticKitty.Common;
 using AcousticKitty.Lodestone;
@@ -31,10 +30,9 @@ internal static class ProfileView
 	public static void DrawAvatar(Plugin plugin, AvatarRequest? avatar, float size)
 	{
 		IDalamudTextureWrap? texture = null;
-		if (avatar != null)
+		if (avatar != null && ImGui.IsRectVisible(new Vector2(size, size)))
 		{
-			var textureTask =
-				plugin.AvatarTextureCache.GetOrFetchAsync(avatar, CancellationToken.None);
+			var textureTask = plugin.AvatarTextureCache.GetOrFetchAsync(avatar);
 			if (textureTask.IsCompletedSuccessfully)
 			{
 				texture = textureTask.Result;
@@ -57,7 +55,7 @@ internal static class ProfileView
 		var drewAny = false;
 		foreach (var url in iconUrls)
 		{
-			var textureTask = plugin.AvatarTextureCache.GetOrFetchAsync(url, CancellationToken.None);
+			var textureTask = plugin.AvatarTextureCache.GetOrFetchAsync(url);
 			if (textureTask.IsCompletedSuccessfully && textureTask.Result is { } texture)
 			{
 				ImGui.SetCursorScreenPos(origin);
