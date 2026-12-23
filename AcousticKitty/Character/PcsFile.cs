@@ -93,24 +93,24 @@ internal static class PcsFile
 
 	private static string BuildErrorMessage(EvaluationResults results)
 	{
-		var messages = new List<string>();
-		CollectErrors(results, messages);
-		return messages.Count == 0
-			? "The file does not match pcs.schema.json."
-			: string.Join(" ", messages.Distinct().Take(5));
-	}
-
-	private static void CollectErrors(EvaluationResults results, List<string> messages)
-	{
-		if (results.Errors != null)
+		foreach (var result in (results.Details ?? []).Prepend(results))
 		{
-			messages.AddRange(results.Errors.Values);
+			var path = result.InstanceLocation.ToString().Split('/');
+			var field = path.Length > 2 ? path[^1] : null;
+			foreach (var (keyword, message) in result.Errors ?? [])
+			{
+				if (keyword is "items" or "properties" or "additionalProperties")
+				{
+					continue;
+				}
+
+				return field == null ? $"{message}."
+					: keyword.Length == 0 ? $"Unknown field '{field}'."
+					: $"{field}: {message}.";
+			}
 		}
 
-		foreach (var detail in results.Details ?? [])
-		{
-			CollectErrors(detail, messages);
-		}
+		return "The file does not match pcs.schema.json.";
 	}
 
 	private static JsonSchema GetSchema() => cachedSchema ??= LoadSchemaFromDisk();
