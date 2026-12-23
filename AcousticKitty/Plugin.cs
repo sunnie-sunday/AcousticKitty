@@ -74,94 +74,86 @@ public sealed class Plugin : IDalamudPlugin
 		{
 			this.characterDirectory =
 				new CharacterDirectory(PluginInterface.ConfigDirectory.FullName, Log);
-		}
-		catch
-		{
-			this.lodestoneCache.Dispose();
-			throw;
-		}
-
-		try
-		{
 			MigrationRunner.RunConfiguration(
 				this.Configuration, PluginInterface.ConfigDirectory.FullName,
 				this.characterDirectory, this.lodestoneCache, DataManager, Log);
+
+			this.LodestoneClient = new LodestoneClient(Log);
+			this.EchoList =
+				new EchoList(PluginInterface.AssemblyLocation.DirectoryName!, DataManager, Log);
+			this.reportImport = new ReportImport(
+				this.EchoList, this.characterDirectory, this.lodestoneCache, DataManager, Log);
+			this.reportImport.ApplyOnce(this.Configuration);
+			this.AvatarRequests = new AvatarRequestBoard();
+			this.avatarWorldHistoryService = new AvatarWorldHistoryService(
+				this.LodestoneClient, this.characterDirectory, this.lodestoneCache, this.EchoList,
+				this.AvatarRequests, DataManager, Log);
+			this.MemberProfiles = new MemberProfileQueue(
+				this.LodestoneClient, this.lodestoneCache, DataManager, Log);
+			this.RosterQueue = new RosterQueue(
+				this.LodestoneClient, this.lodestoneCache.FreeCompanies, this.characterDirectory,
+				DataManager, start: this.Configuration.RosterQueueMode == QueueMode.Auto, Log);
+			this.AvatarTextureCache = new AvatarTextureCache(
+				this.LodestoneClient, TextureProvider, this.AvatarRequests);
+			this.GroupSearchService = new GroupSearchService(
+				this.LodestoneClient,
+				this.lodestoneCache,
+				this.EchoList,
+				this.characterDirectory,
+				DataManager,
+				PlayerState,
+				this.AvatarTextureCache,
+				this.lodestoneCache.FreeCompanies,
+				this.MemberProfiles,
+				this.RosterQueue,
+				this.reportImport,
+				Log);
+			this.MemberProfiles.Finished += this.GroupSearchService.OnMemberProfileFinished;
+			this.RosterQueue.PageFetched += this.GroupSearchService.OnRosterPageFetched;
+			this.NearbyCharactersService = new NearbyCharactersService(
+				PlayerState,
+				ObjectTable,
+				ClientState,
+				Condition,
+				Framework,
+				DataManager,
+				this.LodestoneClient,
+				this.lodestoneCache,
+				this.EchoList,
+				this.characterDirectory,
+				this.Configuration,
+				this.GroupSearchService,
+				this.reportImport,
+				this.MemberProfiles,
+				this.RosterQueue,
+				Log);
+			this.DatabaseOverviewService = new DatabaseOverviewService(
+				this.lodestoneCache, this.EchoList, this.characterDirectory, DataManager,
+				PlayerState, Log);
+
+			this.mainWindow = new MainWindow(this);
+
+			this.WindowSystem.AddWindow(this.mainWindow);
+
+			CommandManager.AddHandler(CommandName, new CommandInfo(this.OnCommand)
+			{
+				HelpMessage = "Opens the Acoustic Kitty window.",
+			});
+
+			PluginInterface.UiBuilder.Draw += this.WindowSystem.Draw;
+			PluginInterface.UiBuilder.OpenConfigUi += this.ToggleConfigUi;
+			PluginInterface.UiBuilder.OpenMainUi += this.ToggleMainUi;
+
+			this.avatarWorldHistoryService.Start();
+			this.NearbyCharactersService.Start();
 		}
 		catch
 		{
-			this.characterDirectory.Dispose();
+			this.LodestoneClient?.Dispose();
+			this.characterDirectory?.Dispose();
 			this.lodestoneCache.Dispose();
 			throw;
 		}
-
-		this.LodestoneClient = new LodestoneClient(Log);
-		this.EchoList =
-			new EchoList(PluginInterface.AssemblyLocation.DirectoryName!, DataManager, Log);
-		this.reportImport = new ReportImport(
-			this.EchoList, this.characterDirectory, this.lodestoneCache, DataManager, Log);
-		this.reportImport.ApplyOnce(this.Configuration);
-		this.AvatarRequests = new AvatarRequestBoard();
-		this.avatarWorldHistoryService = new AvatarWorldHistoryService(
-			this.LodestoneClient, this.characterDirectory, this.lodestoneCache, this.EchoList,
-			this.AvatarRequests, DataManager, Log);
-		this.MemberProfiles = new MemberProfileQueue(
-			this.LodestoneClient, this.lodestoneCache, DataManager, Log);
-		this.RosterQueue = new RosterQueue(
-			this.LodestoneClient, this.lodestoneCache.FreeCompanies, this.characterDirectory,
-			DataManager, start: this.Configuration.RosterQueueMode == QueueMode.Auto, Log);
-		this.AvatarTextureCache = new AvatarTextureCache(
-			this.LodestoneClient, TextureProvider, this.AvatarRequests);
-		this.GroupSearchService = new GroupSearchService(
-			this.LodestoneClient,
-			this.lodestoneCache,
-			this.EchoList,
-			this.characterDirectory,
-			DataManager,
-			PlayerState,
-			this.AvatarTextureCache,
-			this.lodestoneCache.FreeCompanies,
-			this.MemberProfiles,
-			this.RosterQueue,
-			this.reportImport,
-			Log);
-		this.MemberProfiles.Finished += this.GroupSearchService.OnMemberProfileFinished;
-		this.RosterQueue.PageFetched += this.GroupSearchService.OnRosterPageFetched;
-		this.NearbyCharactersService = new NearbyCharactersService(
-			PlayerState,
-			ObjectTable,
-			ClientState,
-			Condition,
-			Framework,
-			DataManager,
-			this.LodestoneClient,
-			this.lodestoneCache,
-			this.EchoList,
-			this.characterDirectory,
-			this.Configuration,
-			this.GroupSearchService,
-			this.reportImport,
-			this.MemberProfiles,
-			this.RosterQueue,
-			Log);
-		this.DatabaseOverviewService = new DatabaseOverviewService(
-			this.lodestoneCache, this.EchoList, this.characterDirectory, DataManager, PlayerState,
-			Log);
-
-		this.mainWindow = new MainWindow(this);
-
-		this.WindowSystem.AddWindow(this.mainWindow);
-
-		CommandManager.AddHandler(CommandName, new CommandInfo(this.OnCommand)
-		{
-			HelpMessage = "Opens the Acoustic Kitty window.",
-		});
-
-		PluginInterface.UiBuilder.Draw += this.WindowSystem.Draw;
-		PluginInterface.UiBuilder.OpenConfigUi += this.ToggleConfigUi;
-		PluginInterface.UiBuilder.OpenMainUi += this.ToggleMainUi;
-
-		this.avatarWorldHistoryService.Start();
-		this.NearbyCharactersService.Start();
 	}
 
 	public void Dispose()
