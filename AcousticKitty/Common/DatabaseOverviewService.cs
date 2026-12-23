@@ -51,7 +51,7 @@ public sealed class DatabaseOverviewService
 		this.hiddenTier = new DirectoryTier(
 			[
 				NearbyLookupState.NotFound, NearbyLookupState.Error,
-				NearbyLookupState.ConflictHold,
+				NearbyLookupState.ConflictHold, NearbyLookupState.Transferred,
 			],
 			HasLodestoneId: false, pinnedContentIds,
 			this.pinnedLodestoneIds);

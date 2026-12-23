@@ -28,7 +28,7 @@ internal sealed class DatabaseTab(Plugin plugin)
 
 	private string nameFilter = string.Empty;
 	private DatabaseSubTab? lastDrawnSubTab;
-	private int reloadedHiddenResolvedCount;
+	private int reloadedHiddenChangeCount;
 	private bool refreshRequested;
 
 	public void Draw(bool justSelected)
@@ -61,13 +61,15 @@ internal sealed class DatabaseTab(Plugin plugin)
 
 		if (activeSubTab is { } active)
 		{
+			var hiddenChangeCount = plugin.GroupSearchService.ResolvedHiddenCount +
+				plugin.NearbyCharactersService.OverrideChangeCount;
 			var hiddenChanged = active == DatabaseSubTab.Hidden &&
-				plugin.GroupSearchService.ResolvedHiddenCount != this.reloadedHiddenResolvedCount;
+				hiddenChangeCount != this.reloadedHiddenChangeCount;
 			var refresh = justSelected || this.lastDrawnSubTab != active || this.refreshRequested ||
 				hiddenChanged;
 			if (refresh && active == DatabaseSubTab.Hidden)
 			{
-				this.reloadedHiddenResolvedCount = plugin.GroupSearchService.ResolvedHiddenCount;
+				this.reloadedHiddenChangeCount = hiddenChangeCount;
 			}
 
 			DatabaseTab.SourceOf(overview, active)
@@ -109,9 +111,9 @@ internal sealed class DatabaseTab(Plugin plugin)
 	private void DrawSection(DatabasePageSource source, ref int page, DatabaseSubTab tab)
 	{
 		var current = source.Current;
-		if (!source.IsLoading && current.Generation >= 0)
+		if (!source.IsLoading && current.TotalPages is { } totalPages)
 		{
-			page = current.Page;
+			page = Math.Min(page, totalPages - 1);
 		}
 
 		var childId = $"Database{tab}";
@@ -161,6 +163,7 @@ internal sealed class DatabaseTab(Plugin plugin)
 				"Another character holds this name. Retrying after " +
 				$"{DisplayFormat.Date(dueAtUtc)}.",
 			NearbyLookupState.ConflictHold => "Another character holds this name.",
+			NearbyLookupState.Transferred => "Another character now has this name and world.",
 			NearbyLookupState.Error => "Lookup failed, add a Lodestone ID to try again.",
 			_ => "This character is hidden from search results.",
 		};

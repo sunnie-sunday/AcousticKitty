@@ -71,6 +71,7 @@ public sealed partial class NearbyCharactersService(
 	private int drainingFlag;
 	private CancellationTokenSource? drainStopCts;
 
+	private int overrideChangeCount;
 	private ulong activeContentIdOrZero;
 	private bool started;
 
@@ -87,6 +88,8 @@ public sealed partial class NearbyCharactersService(
 	public bool QueueMightHaveMore => this.queue.Count >= MaxQueueSnapshotSize;
 
 	public bool IsDraining => this.drainingFlag != 0;
+
+	public int OverrideChangeCount => Volatile.Read(ref this.overrideChangeCount);
 
 	public void Start()
 	{
@@ -132,6 +135,7 @@ public sealed partial class NearbyCharactersService(
 			try
 			{
 				characterDirectory.QueueOverride(contentId, lodestoneId, queuedAtUtc);
+				Interlocked.Increment(ref this.overrideChangeCount);
 				this.MarkNearbyStaleIfListed(contentId);
 				this.ForceQueueRebuild();
 				this.RunSearchIfAuto();
@@ -675,6 +679,11 @@ public sealed partial class NearbyCharactersService(
 		finally
 		{
 			Volatile.Write(ref this.activeContentIdOrZero, 0UL);
+			if (known.OverrideLodestoneId != null)
+			{
+				Interlocked.Increment(ref this.overrideChangeCount);
+			}
+
 			this.MarkNearbyStaleIfListed(contentId);
 			this.RebuildQueueSnapshot();
 		}
