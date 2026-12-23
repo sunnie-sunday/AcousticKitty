@@ -2,6 +2,16 @@
 
 Summary of updates in Acoustic Kitty.
 
+## Release v0.4.0 (2026-12-23)
+
+- Adds the CHANGELOG to Dalamud's installer.
+- Adds alerts when stalkers are nearby.
+- Improves handling broken Lodestone rosters.
+- Improves handling broken Lodestone retry timeouts.
+- Improves performance for JSON importing.
+- Reduces the amount of VRAM used by the avatar cache.
+- Merry Christmas & Happy New Year!
+
 ## Release v0.3.5 (2026-12-18)
 
 - Adds live nearby polling.
