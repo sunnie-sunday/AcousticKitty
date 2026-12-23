@@ -55,7 +55,7 @@ jobs:
       - name: Build
         run: dotnet build --configuration Release
 
-      - name: Normalize zip path separators
+      - name: Add the changelog to the zip and normalize path separators
         shell: pwsh
         run: |
           $zipPath = "AcousticKitty/bin/Release/AcousticKitty/latest.zip"
@@ -63,6 +63,13 @@ jobs:
 
           Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
           Remove-Item $zipPath
+
+          # Dalamud's Changelog tab reads the installed manifest, not repo.json
+          $manifestPath = "$extractDir/AcousticKitty.json"
+          $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
+          $manifest | Add-Member -NotePropertyName Changelog -NotePropertyValue (Get-Content release-notes.md -Raw) -Force
+          $manifest | Add-Member -NotePropertyName LastUpdate -NotePropertyValue ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) -Force
+          $manifest | ConvertTo-Json -Depth 10 | Set-Content -Path $manifestPath -Encoding utf8
 
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           [System.IO.Compression.ZipFile]::CreateFromDirectory(
