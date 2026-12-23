@@ -26,13 +26,9 @@ public static class LodestoneParser
 
 		var entryLinks = doc.DocumentNode.SelectNodes(
 			$"//*[{HasClass("entry")}]/a[{HasClass("entry__link")} or {HasClass("entry__bg")}]");
-		if (entryLinks == null)
-		{
-			return Array.Empty<MemberListEntry>();
-		}
 
-		var results = new List<MemberListEntry>(entryLinks.Count);
-		foreach (var entry in entryLinks)
+		var results = new List<MemberListEntry>(entryLinks?.Count ?? 0);
+		foreach (var entry in entryLinks ?? Enumerable.Empty<HtmlNode>())
 		{
 			var nameNode = entry.SelectSingleNode($".//p[{HasClass("entry__name")}]");
 			var worldNode = entry.SelectSingleNode($".//p[{HasClass("entry__world")}]");
@@ -70,6 +66,12 @@ public static class LodestoneParser
 				AvatarUrlHash: avatarUrlHash,
 				FreeCompanyId: freeCompanyId,
 				FreeCompanyName: string.IsNullOrEmpty(freeCompanyName) ? null : freeCompanyName));
+		}
+
+		if (results.Count == 0 &&
+			doc.DocumentNode.SelectSingleNode($"//*[{HasClass("parts__zero")}]") == null)
+		{
+			throw new LodestoneUnrecognizedPageException();
 		}
 
 		return results;

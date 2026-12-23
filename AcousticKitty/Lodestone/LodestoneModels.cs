@@ -119,6 +119,9 @@ public sealed record MemberListEntry(
 public sealed class LodestoneDataResolutionException(string scrapedText)
 	: Exception($"Could not resolve \"{scrapedText}\" to any known game data.");
 
+public sealed class LodestoneUnrecognizedPageException()
+	: Exception("The Lodestone returned an unrecognized page.");
+
 public sealed class LodestoneNotFoundException()
 	: Exception("The Lodestone returned 404 for this character.");
 
