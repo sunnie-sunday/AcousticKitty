@@ -331,6 +331,14 @@ public sealed class RosterQueue : IDisposable
 		{
 			return false;
 		}
+		catch (LodestoneUnavailableException ex) when (
+			ex is LodestoneThrottledException or LodestoneMaintenanceException)
+		{
+			this.log.Information(
+				$"{kind.DisplayName()} {groupName} ({groupId}) roster starts over after the " +
+				$"pause: {ex.Message}");
+			return false;
+		}
 	}
 
 	private static TaskCompletionSource<CancellationToken> NewRunning() =>
