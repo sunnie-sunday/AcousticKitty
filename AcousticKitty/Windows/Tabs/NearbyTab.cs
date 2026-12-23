@@ -7,7 +7,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
-using System.Threading;
 using System.Threading.Tasks;
 using AcousticKitty.Character;
 using AcousticKitty.Windows.Views;
@@ -22,7 +21,6 @@ internal sealed class NearbyTab(Plugin plugin, FileDialogManager fileDialogManag
 {
 	private IReadOnlyList<NearbyMemberViewModel> displayedMembers =
 		Array.Empty<NearbyMemberViewModel>();
-	private IReadOnlyList<NearbyMemberViewModel>? importedMembers;
 	private bool isPaused;
 
 	private IReadOnlyList<NearbyMemberViewModel>? countedDisplayed;
@@ -35,18 +33,14 @@ internal sealed class NearbyTab(Plugin plugin, FileDialogManager fileDialogManag
 	private readonly Dictionary<string, string> lodestoneIdInputs = new();
 
 	private volatile string? importValidationError;
+	private volatile string? importSummary;
 	private volatile bool isImporting;
 
 	public void Draw()
 	{
 		var nearby = plugin.NearbyCharactersService;
 
-		if (Interlocked.Exchange(ref this.importedMembers, null) is { } imported)
-		{
-			this.displayedMembers = imported;
-			this.isPaused = true;
-		}
-		else if (!this.isPaused)
+		if (!this.isPaused)
 		{
 			this.displayedMembers = nearby.CurrentlyNearby;
 		}
@@ -93,7 +87,7 @@ internal sealed class NearbyTab(Plugin plugin, FileDialogManager fileDialogManag
 			onFilterChanged: null,
 			button: (label, true, () => this.isPaused = !this.isPaused),
 			idSuffix: "NearbyPause",
-			busyMessage: this.isImporting ? "Importing..." : null,
+			busyMessage: this.isImporting ? "Importing..." : this.importSummary,
 			extraButton: ("Import from file", this.OnImportClicked));
 	}
 
@@ -137,7 +131,7 @@ internal sealed class NearbyTab(Plugin plugin, FileDialogManager fileDialogManag
 		}
 
 		fileDialogManager.OpenFileDialog(
-			"Import Nearby Characters",
+			"Import Sightings",
 			".json",
 			(isOk, path) =>
 			{
@@ -151,18 +145,19 @@ internal sealed class NearbyTab(Plugin plugin, FileDialogManager fileDialogManag
 
 	private void TryImport(string path)
 	{
+		this.importValidationError = null;
+		this.importSummary = null;
 		try
 		{
 			var imported = PcsFile.Load(path);
 			if (imported.Count == 0)
 			{
-				this.importValidationError = "The file contained no characters.";
+				this.importValidationError = "The file contained no sightings.";
 				return;
 			}
 
-			this.importValidationError = null;
-			var members = plugin.NearbyCharactersService.ImportSnapshots(imported);
-			Volatile.Write(ref this.importedMembers, members);
+			plugin.NearbyCharactersService.ImportSnapshots(imported);
+			this.importSummary = $"Imported {imported.Count} sighting(s) to the database.";
 		}
 		catch (PcsFileException ex)
 		{
@@ -170,7 +165,7 @@ internal sealed class NearbyTab(Plugin plugin, FileDialogManager fileDialogManag
 		}
 		catch (Exception ex)
 		{
-			Plugin.Log.Error(ex, "Failed to import nearby characters.");
+			Plugin.Log.Error(ex, "Failed to import sightings.");
 			this.importValidationError = "The import failed, see the log for details.";
 		}
 		finally

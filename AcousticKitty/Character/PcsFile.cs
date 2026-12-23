@@ -19,6 +19,8 @@ internal static class PcsFile
 {
 	public sealed record ImportedCharacter(PlayerLocalData Data, DateTime TimeSeenUtc);
 
+	private const int MaxSightings = 1_024;
+
 	private static JsonSchema? cachedSchema;
 
 	public static IReadOnlyList<ImportedCharacter> Load(string path)
@@ -36,6 +38,14 @@ internal static class PcsFile
 		using (stream)
 		using (var document = ParseJson(stream))
 		{
+			if (document.RootElement.ValueKind == JsonValueKind.Array &&
+				document.RootElement.GetArrayLength() is var count and > MaxSightings)
+			{
+				throw new PcsFileException(
+					$"The file has {count} sightings, the limit is {MaxSightings}. " +
+					"Split it into smaller files.");
+			}
+
 			ValidateAgainstSchema(document);
 
 			List<RawRow>? rows;
@@ -45,12 +55,12 @@ internal static class PcsFile
 			}
 			catch (JsonException ex)
 			{
-				throw new PcsFileException($"Could not read the characters: {ex.Message}");
+				throw new PcsFileException($"Could not read the sightings: {ex.Message}");
 			}
 
 			if (rows == null)
 			{
-				throw new PcsFileException("The file did not contain a JSON array of characters.");
+				throw new PcsFileException("The file did not contain a JSON array of sightings.");
 			}
 
 			var loadedUtc = DateTime.UtcNow;
@@ -207,14 +217,8 @@ public sealed partial class CharacterDirectory
 
 public sealed partial class NearbyCharactersService
 {
-	internal IReadOnlyList<NearbyMemberViewModel> ImportSnapshots(
-		IReadOnlyList<PcsFile.ImportedCharacter> imported)
+	internal void ImportSnapshots(IReadOnlyList<PcsFile.ImportedCharacter> imported)
 	{
-		if (imported.Count == 0)
-		{
-			return this.currentlyNearby;
-		}
-
 		var importUtc = DateTime.UtcNow;
 		var newer = imported
 			.GroupBy(item => item.Data.ContentId)
@@ -246,18 +250,12 @@ public sealed partial class NearbyCharactersService
 
 		characterDirectory.PromoteMatureConflictHolds(importUtc);
 
-		var contentIds = imported.Select(item => item.Data.ContentId).ToArray();
-		characterDirectory.PrioritizeForLookup(contentIds, importUtc);
+		characterDirectory.PrioritizeForLookup(
+			imported.Select(item => item.Data.ContentId).ToArray(), importUtc);
 
-		var importedViewModels = this.BuildViewModels(contentIds.Distinct());
+		this.isNearbyStale = true;
 		this.ForceQueueRebuild();
 		this.RunSearchIfAuto();
-
-		var importedIds = new HashSet<ulong>(contentIds);
-		return this.currentlyNearby
-			.Where(vm => !importedIds.Contains(vm.KnownCharacter.Data.ContentId))
-			.Concat(importedViewModels)
-			.ToArray();
 	}
 
 	private void RecordPastName(PcsFile.ImportedCharacter item)
