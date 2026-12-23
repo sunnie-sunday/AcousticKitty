@@ -14,6 +14,7 @@ using Json.Schema;
 namespace AcousticKitty.Character;
 
 // pcs.json format from Sunnie Scan: https://github.com/sunnie-sunday/SunnieScan
+// TODO: should expect a v3.1 schema for Evercold (level cap increase to 110)
 internal static class PcsFile
 {
 	public sealed record ImportedCharacter(PlayerLocalData Data, DateTime TimeSeenUtc);
