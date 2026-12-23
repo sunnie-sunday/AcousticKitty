@@ -253,14 +253,14 @@ public sealed partial class LodestoneCache : IDisposable
 		bool freeCompanyKnown,
 		DateTime? profileFetchedAtUtc)
 	{
-		this.FreeCompanies.SaveFreeCompany(freeCompanyId, freeCompanyName);
-
 		var writtenAt = UtcTimestamp.ToStored(writtenAtUtc);
 		var existing = this.connection.Find<ResolvedCharacterRow>((long)lodestoneId);
 		if (existing != null && existing.ResolvedAt > writtenAt)
 		{
 			return;
 		}
+
+		this.FreeCompanies.SaveFreeCompany(freeCompanyId, freeCompanyName);
 
 		var row = existing ?? new ResolvedCharacterRow { LodestoneId = (long)lodestoneId };
 		var worldChanged = existing != null && existing.HomeWorldId != homeWorldId;
