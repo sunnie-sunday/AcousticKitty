@@ -102,6 +102,7 @@ public sealed partial class NearbyCharactersService(
 		clientState.Logout += this.OnLogout;
 		framework.Update += this.OnFrameworkUpdate;
 		this.RebuildQueueSnapshot();
+		this.RunSearchIfAuto();
 	}
 
 	public void RunSearchOnce()
