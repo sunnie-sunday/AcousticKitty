@@ -18,6 +18,7 @@ namespace AcousticKitty.Echo;
 internal static class SunnieSundayReport
 {
 	private const string FrontMatterFence = "---";
+	private const int AvatarHashLength = 32;
 
 	public static int Main(string[] args)
 	{
@@ -35,12 +36,28 @@ internal static class SunnieSundayReport
 			return 1;
 		}
 
+		if (SunnieSundayReport.RunGit(args[0], "status", "--porcelain") != string.Empty)
+		{
+			Console.Error.WriteLine(
+				$"SunnieSundayReport: {args[0]} is incomplete or modified, delete it to clone " +
+				"it again.");
+			return 1;
+		}
+
 		var charactersDirectory = Path.Combine(args[0], "content", "characters");
 		var rows = Directory.EnumerateFiles(charactersDirectory, "*.md")
 			.Where(path => !Path.GetFileName(path).StartsWith('_'))
 			.Select(SunnieSundayReport.ReadCharacter)
 			.OrderBy(row => row.LodestoneId)
 			.ToList();
+		if (rows.GroupBy(row => row.ContentId).FirstOrDefault(group => group.Count() > 1) is
+			{ } duplicates)
+		{
+			throw new InvalidDataException(
+				$"{charactersDirectory}: content_id {duplicates.Key} is on several pages: " +
+				$"{string.Join(", ", duplicates.Select(row => row.Name))}.");
+		}
+
 		var report = new ReportRow
 		{
 			Version = args[2],
@@ -53,10 +70,17 @@ internal static class SunnieSundayReport
 		return 0;
 	}
 
-	private static DateTimeOffset? ReadCommitTime(string clone)
+	private static DateTimeOffset? ReadCommitTime(string clone) =>
+		DateTimeOffset.TryParse(
+			SunnieSundayReport.RunGit(clone, "log", "-1", "--format=%cI"),
+			CultureInfo.InvariantCulture, DateTimeStyles.None, out var committedAt)
+			? committedAt
+			: null;
+
+	private static string? RunGit(string clone, params string[] arguments)
 	{
 		var start = new ProcessStartInfo("git") { RedirectStandardOutput = true };
-		foreach (var argument in new[] { "-C", clone, "log", "-1", "--format=%cI" })
+		foreach (var argument in new[] { "-C", clone }.Concat(arguments))
 		{
 			start.ArgumentList.Add(argument);
 		}
@@ -69,10 +93,7 @@ internal static class SunnieSundayReport
 
 		var output = git.StandardOutput.ReadToEnd().Trim();
 		git.WaitForExit();
-		return git.ExitCode == 0 && DateTimeOffset.TryParse(
-			output, CultureInfo.InvariantCulture, DateTimeStyles.None, out var committedAt)
-			? committedAt
-			: null;
+		return git.ExitCode == 0 ? output : null;
 	}
 
 	private static PinRow ReadCharacter(string path)
@@ -91,7 +112,7 @@ internal static class SunnieSundayReport
 				"a ContentID"),
 			Name = SunnieSundayReport.ReadString(path, fields, "name"),
 			HomeWorld = SunnieSundayReport.ReadString(path, fields, "world"),
-			AvatarUrlHash = SunnieSundayReport.ReadString(path, fields, "avatar"),
+			AvatarUrlHash = SunnieSundayReport.ReadAvatarHash(path, fields),
 			FreeCompanyId =
 				SunnieSundayReport.ReadOptionalString(path, fields, "fc_lodestone_id") is { } fcId
 					? unchecked((long)SunnieSundayReport.ReadNumber<ulong>(
@@ -102,6 +123,17 @@ internal static class SunnieSundayReport
 			Transfers = SunnieSundayReport.ReadList(path, fields, "transfers"),
 			Aka = SunnieSundayReport.ReadList(path, fields, "aka"),
 		};
+	}
+
+	private static string ReadAvatarHash(
+		string path, IReadOnlyDictionary<string, string> fields)
+	{
+		var hash = SunnieSundayReport.ReadString(path, fields, "avatar");
+		return hash.Length == AvatarHashLength && hash.All(char.IsAsciiHexDigitLower)
+			? hash
+			: throw new InvalidDataException(
+				$"{path}: '{hash}' isn't an avatar hash ({AvatarHashLength} lowercase " +
+				"hexadecimal digits).");
 	}
 
 	private static PinStatus ReadStatus(string path, IReadOnlyDictionary<string, string> fields) =>
@@ -170,9 +202,11 @@ internal static class SunnieSundayReport
 			}
 
 			var separator = line.IndexOf(':');
-			if (separator > 0)
+			if (separator > 0 &&
+				!fields.TryAdd(line[..separator].Trim(), line[(separator + 1)..].Trim()))
 			{
-				fields[line[..separator].Trim()] = line[(separator + 1)..].Trim();
+				throw new InvalidDataException(
+					$"{path}: '{line[..separator].Trim()}' is there twice.");
 			}
 		}
 
@@ -192,7 +226,14 @@ internal static class SunnieSundayReport
 			return null;
 		}
 
-		var value = raw.Trim('"');
+		if (raw.Length < 2 || raw[0] != '"' || raw[^1] != '"' ||
+			raw.AsSpan(1, raw.Length - 2).ContainsAny('"', '\\'))
+		{
+			throw new InvalidDataException(
+				$"{path}: '{key}' isn't a plain \"quoted\" value: {raw}");
+		}
+
+		var value = raw[1..^1];
 		if (string.IsNullOrWhiteSpace(value))
 		{
 			throw new InvalidDataException($"{path}: '{key}' is empty.");
