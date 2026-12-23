@@ -388,14 +388,17 @@ public sealed class LodestoneClient(IPluginLog log)
 		body.Contains("error__heading", StringComparison.Ordinal) ||
 		body.Contains("parts__zero", StringComparison.Ordinal);
 
-	private static TimeSpan? GetRetryAfter(HttpResponseMessage response) =>
-		response.Headers.RetryAfter switch
+	private static TimeSpan? GetRetryAfter(HttpResponseMessage response)
+	{
+		var header = response.Headers.RetryAfter;
+		var wait = header?.Delta ?? header?.Date - DateTimeOffset.UtcNow;
+		if (wait is not { } asked || asked <= TimeSpan.Zero)
 		{
-			{ Delta: { } delta } => delta,
-			{ Date: { } date } when date > DateTimeOffset.UtcNow => date - DateTimeOffset.UtcNow,
-			{ Date: not null } => TimeSpan.Zero,
-			_ => null,
-		};
+			return null;
+		}
+
+		return asked < RequestPause.MaxBackoff ? asked : RequestPause.MaxBackoff;
+	}
 
 	private HttpClient GetOrCreateHttpClient()
 	{

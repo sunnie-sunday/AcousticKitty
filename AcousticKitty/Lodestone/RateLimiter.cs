@@ -90,7 +90,7 @@ internal sealed class RequestPause
 {
 	private static readonly TimeSpan MaintenanceBackoff = TimeSpan.FromMinutes(5);
 	private static readonly TimeSpan InitialBackoff = TimeSpan.FromSeconds(30);
-	private static readonly TimeSpan MaxBackoff = TimeSpan.FromMinutes(5);
+	internal static readonly TimeSpan MaxBackoff = TimeSpan.FromMinutes(5);
 
 	private readonly object gate = new();
 	private DateTime pausedUntilUtc = DateTime.MinValue;
