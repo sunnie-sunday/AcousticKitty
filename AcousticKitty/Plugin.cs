@@ -159,6 +159,7 @@ public sealed class Plugin : IDalamudPlugin
 			PluginInterface.UiBuilder.OpenMainUi += this.ToggleMainUi;
 
 			this.avatarWorldHistoryService.Start();
+			this.stalkerMarker.Start();
 			this.NearbyCharactersService.Start();
 		}
 		catch
@@ -182,6 +183,7 @@ public sealed class Plugin : IDalamudPlugin
 		this.mainWindow.Dispose();
 
 		this.NearbyCharactersService.Dispose();
+		this.stalkerMarker.Dispose();
 		this.avatarWorldHistoryService.Dispose();
 		this.MemberProfiles.Finished -= this.GroupSearchService.OnMemberProfileFinished;
 		this.RosterQueue.PageFetched -= this.GroupSearchService.OnRosterPageFetched;
