@@ -3,7 +3,7 @@
     "Author": "Sunnie Sunday",
     "Name": "Acoustic Kitty",
     "InternalName": "AcousticKitty",
-    "AssemblyVersion": "0.4.0.0",
+    "AssemblyVersion": "0.4.1.0",
     "Description": "Cross-references nearby in-game characters against their Lodestone profile, and flags known EchoVault sightings contributors (stalkers) from a list bundled with the plugin.",
     "ApplicableVersion": "any",
     "RepoUrl": "https://github.com/sunnie-sunday/AcousticKitty",
@@ -20,10 +20,10 @@
     "IconUrl": "https://raw.githubusercontent.com/sunnie-sunday/AcousticKitty/main/images/icon.png",
     "Punchline": "Counterintelligence plugin.",
     "AcceptsFeedback": true,
-    "DownloadLinkInstall": "https://github.com/sunnie-sunday/AcousticKitty/releases/download/v0.4.0/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/sunnie-sunday/AcousticKitty/releases/download/v0.4.0/latest.zip",
-    "Changelog": "- Adds the CHANGELOG to Dalamud's installer.\n- Adds alerts when stalkers are nearby.\n- Improves handling broken Lodestone rosters.\n- Improves handling broken Lodestone retry timeouts.\n- Improves performance for JSON importing.\n- Reduces the amount of VRAM used by the avatar cache.\n- Merry Christmas & Happy New Year!",
-    "LastUpdate": 1798024630,
-    "DownloadCount": 152
+    "DownloadLinkInstall": "https://github.com/sunnie-sunday/AcousticKitty/releases/download/v0.4.1/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/sunnie-sunday/AcousticKitty/releases/download/v0.4.1/latest.zip",
+    "Changelog": "- Adds a sound option to nearby stalker alerts.\n- Adds a visual marker to nearby stalkers when not in combat.\n- Fixes duplicate notifications on logout.",
+    "LastUpdate": 1798526215,
+    "DownloadCount": 170
   }
 ]
