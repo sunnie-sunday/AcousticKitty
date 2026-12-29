@@ -71,8 +71,7 @@ internal sealed class SettingsTab(Plugin plugin)
 		ImGui.BeginDisabled();
 		ImGui.TextWrapped(
 			"Manual fetches background rosters when using \"Start roster queue\" on the Queues tab.");
-		ImGui.TextWrapped(
-			"Auto fetches them passively in the background to find hidden characters.");
+		ImGui.TextWrapped("Auto fetches them passively in the background to find hidden characters.");
 		ImGui.EndDisabled();
 	}
 
@@ -150,8 +149,8 @@ internal sealed class SettingsTab(Plugin plugin)
 		ImGui.Spacing();
 
 		ImGui.BeginDisabled();
-		ImGui.TextWrapped(
-			"Warns you once per zone when a known stalker is nearby. Only you can see it.");
+		ImGui.TextWrapped("Warns you once per zone when a known stalker is nearby. Only you can see it.");
+		ImGui.TextWrapped("Markers won't show in battle.");
 		ImGui.EndDisabled();
 	}
 }

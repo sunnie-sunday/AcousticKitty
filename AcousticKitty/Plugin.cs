@@ -91,8 +91,7 @@ public sealed class Plugin : IDalamudPlugin
 				this.EchoList, this.Configuration, ChatGui, NotificationManager, DataManager,
 				PlayerState, Log);
 			this.stalkerMarker = new StalkerMarker(
-				this.Configuration, this.EchoList, ObjectTable, GameGui, TextureProvider,
-				Condition, ClientState, DataManager);
+				this.Configuration, this.EchoList, ObjectTable, GameGui, TextureProvider, Condition);
 			this.reportImport = new ReportImport(
 				this.EchoList, this.characterDirectory, this.lodestoneCache, DataManager, Log);
 			this.reportImport.ApplyOnce(this.Configuration);
@@ -159,7 +158,6 @@ public sealed class Plugin : IDalamudPlugin
 			PluginInterface.UiBuilder.OpenMainUi += this.ToggleMainUi;
 
 			this.avatarWorldHistoryService.Start();
-			this.stalkerMarker.Start();
 			this.NearbyCharactersService.Start();
 		}
 		catch
@@ -183,7 +181,6 @@ public sealed class Plugin : IDalamudPlugin
 		this.mainWindow.Dispose();
 
 		this.NearbyCharactersService.Dispose();
-		this.stalkerMarker.Dispose();
 		this.avatarWorldHistoryService.Dispose();
 		this.MemberProfiles.Finished -= this.GroupSearchService.OnMemberProfileFinished;
 		this.RosterQueue.PageFetched -= this.GroupSearchService.OnRosterPageFetched;

@@ -110,33 +110,19 @@ public sealed class StalkerMarker(
 	IObjectTable objectTable,
 	IGameGui gameGui,
 	ITextureProvider textureProvider,
-	ICondition condition,
-	IClientState clientState,
-	IDataManager dataManager) : IDisposable
+	ICondition condition)
 {
 	private const uint MarkerIconId = 240201;
 	private const float MarkerSize = 40f;
 	private const float NamePlateClearanceY = 60f;
 
-	private bool isDutyTerritory;
-
-	public void Start()
-	{
-		this.isDutyTerritory =
-			GameDataResolver.IsDutyTerritory(dataManager, clientState.TerritoryType);
-		clientState.TerritoryChanged += this.OnTerritoryChanged;
-	}
-
-	public void Dispose() => clientState.TerritoryChanged -= this.OnTerritoryChanged;
-
 	public unsafe void Draw()
 	{
 		if (!configuration.AlertMarker ||
+			condition[ConditionFlag.InCombat] ||
 			condition[ConditionFlag.BetweenAreas] ||
 			condition[ConditionFlag.BetweenAreas51] ||
-			condition[ConditionFlag.DutyRecorderPlayback] ||
-			condition[ConditionFlag.InDeepDungeon] ||
-			this.isDutyTerritory)
+			condition[ConditionFlag.DutyRecorderPlayback])
 		{
 			return;
 		}
@@ -183,7 +169,4 @@ public sealed class StalkerMarker(
 				icon.Handle, topLeft, topLeft + new Vector2(MarkerSize, MarkerSize));
 		}
 	}
-
-	private void OnTerritoryChanged(uint territoryId) =>
-		this.isDutyTerritory = GameDataResolver.IsDutyTerritory(dataManager, territoryId);
 }
