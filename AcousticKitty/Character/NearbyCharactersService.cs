@@ -75,6 +75,7 @@ public sealed partial class NearbyCharactersService(
 	private int overrideChangeCount;
 	private ulong activeContentIdOrZero;
 	private bool started;
+	private bool isLoggingOut;
 
 	private volatile IReadOnlyList<NearbyMemberViewModel> currentlyNearby =
 		Array.Empty<NearbyMemberViewModel>();
@@ -100,6 +101,7 @@ public sealed partial class NearbyCharactersService(
 		}
 
 		this.started = true;
+		clientState.Login += this.OnLogin;
 		clientState.Logout += this.OnLogout;
 		framework.Update += this.OnFrameworkUpdate;
 		this.RebuildQueueSnapshot();
@@ -152,6 +154,7 @@ public sealed partial class NearbyCharactersService(
 	public void Dispose()
 	{
 		framework.Update -= this.OnFrameworkUpdate;
+		clientState.Login -= this.OnLogin;
 		clientState.Logout -= this.OnLogout;
 		this.WriteRemaining();
 		this.disposalCts.Cancel();
@@ -161,16 +164,28 @@ public sealed partial class NearbyCharactersService(
 
 	#region Private Implementation
 
+	private void OnLogin()
+	{
+		if (!clientState.IsLoggedIn)
+		{
+			return;
+		}
+
+		this.isLoggingOut = false;
+		stalkerAlert.Reset();
+	}
+
 	private void OnLogout(int type, int code)
 	{
+		this.isLoggingOut = true;
 		this.DepartAll();
-		stalkerAlert.Reset();
 	}
 
 	private void OnFrameworkUpdate(IFramework unused)
 	{
 		var now = DateTime.UtcNow;
-		if (playerState.IsLoaded && objectTable.LocalPlayer is { } localPlayer &&
+		if (!this.isLoggingOut && clientState.IsLoggedIn &&
+			playerState.IsLoaded && objectTable.LocalPlayer is { } localPlayer &&
 			!condition[ConditionFlag.BetweenAreas] &&
 			!condition[ConditionFlag.BetweenAreas51])
 		{
