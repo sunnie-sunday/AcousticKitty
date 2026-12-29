@@ -21,8 +21,13 @@ public sealed class Configuration : IPluginConfiguration
 
 	public QueueMode NearbySearchMode { get; set; } = QueueMode.Auto;
 	public QueueMode RosterQueueMode { get; set; } = QueueMode.Auto;
+
 	public bool AlertInChat { get; set; } = true;
 	public bool AlertNotification { get; set; } = true;
+	public bool AlertMarker { get; set; } = true;
+	public bool AlertSound { get; set; } = false;
+	public int AlertSoundId { get; set; } = 8;
+
 	public string? ReportAppliedFor { get; set; }
 
 	public void Save()
