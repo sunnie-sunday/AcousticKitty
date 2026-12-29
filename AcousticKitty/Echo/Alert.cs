@@ -9,6 +9,7 @@ using AcousticKitty.Common;
 using Dalamud.Game.ClientState.Objects.SubKinds;
 using Dalamud.Interface.ImGuiNotification;
 using Dalamud.Plugin.Services;
+using FFXIVClientStructs.FFXIV.Client.UI;
 
 namespace AcousticKitty.Echo;
 
@@ -17,18 +18,24 @@ public sealed class StalkerAlert(
 	Configuration configuration,
 	IChatGui chatGui,
 	INotificationManager notificationManager,
-	IDataManager dataManager)
+	IDataManager dataManager,
+	IPlayerState playerState,
+	IPluginLog log)
 {
+	public const int MinSoundId = 1;
+	public const int MaxSoundId = 16;
+
 	private static readonly TimeSpan NotificationDuration = TimeSpan.FromSeconds(10);
 
 	private readonly HashSet<ulong> alerted = new();
 	private (uint TerritoryId, uint WorldId) zone;
 
-	public bool IsEnabled => configuration.AlertInChat || configuration.AlertNotification;
+	public bool IsEnabled =>
+		configuration.AlertInChat || configuration.AlertNotification || configuration.AlertSound;
 
 	public void Check(ulong contentId, IPlayerCharacter character, uint territoryId)
 	{
-		var currentZone = (territoryId, character.CurrentWorld.RowId);
+		var currentZone = (territoryId, playerState.CurrentWorld.RowId);
 		if (this.zone != currentZone)
 		{
 			this.zone = currentZone;
@@ -68,6 +75,24 @@ public sealed class StalkerAlert(
 				InitialDuration = NotificationDuration,
 				Minimized = false,
 			});
+		}
+
+		if (configuration.AlertSound)
+		{
+			this.PlaySound(configuration.AlertSoundId);
+		}
+	}
+
+	public void PlaySound(int soundId)
+	{
+		try
+		{
+			UIGlobals.PlayChatSoundEffect(
+				(uint)Math.Clamp(soundId, MinSoundId, MaxSoundId));
+		}
+		catch (Exception ex)
+		{
+			log.Warning(ex, "Failed to play the stalker alert sound.");
 		}
 	}
 

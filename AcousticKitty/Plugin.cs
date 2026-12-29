@@ -86,7 +86,8 @@ public sealed class Plugin : IDalamudPlugin
 			this.EchoList =
 				new EchoList(PluginInterface.AssemblyLocation.DirectoryName!, DataManager, Log);
 			this.StalkerAlert = new StalkerAlert(
-				this.EchoList, this.Configuration, ChatGui, NotificationManager, DataManager);
+				this.EchoList, this.Configuration, ChatGui, NotificationManager, DataManager,
+				PlayerState, Log);
 			this.reportImport = new ReportImport(
 				this.EchoList, this.characterDirectory, this.lodestoneCache, DataManager, Log);
 			this.reportImport.ApplyOnce(this.Configuration);

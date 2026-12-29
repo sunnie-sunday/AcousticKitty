@@ -3,6 +3,8 @@
 // SPDX-FileType: SOURCE
 // SPDX-FileContributor: Contributions by /xivg/
 
+using System;
+using AcousticKitty.Echo;
 using Dalamud.Bindings.ImGui;
 
 namespace AcousticKitty.Windows.Tabs;
@@ -95,6 +97,46 @@ internal sealed class SettingsTab(Plugin plugin)
 		}
 
 		ImGui.SameLine();
+		var sound = configuration.AlertSound;
+		if (ImGui.Checkbox("Sound", ref sound))
+		{
+			configuration.AlertSound = sound;
+			configuration.Save();
+		}
+
+		var soundId = Math.Clamp(
+			configuration.AlertSoundId, StalkerAlert.MinSoundId, StalkerAlert.MaxSoundId);
+		ImGui.TextUnformatted("Sound effect");
+		ImGui.SameLine();
+		ImGui.SetNextItemWidth(100f);
+		if (ImGui.BeginCombo("##AlertSoundId", $"Sound {soundId}"))
+		{
+			for (var id = StalkerAlert.MinSoundId; id <= StalkerAlert.MaxSoundId; id++)
+			{
+				var isSelected = id == soundId;
+				if (ImGui.Selectable($"Sound {id}", isSelected))
+				{
+					configuration.AlertSoundId = id;
+					configuration.Save();
+				}
+
+				if (isSelected)
+				{
+					ImGui.SetItemDefaultFocus();
+				}
+			}
+
+			ImGui.EndCombo();
+		}
+
+		ImGui.SameLine();
+		if (ImGui.Button("Test sound"))
+		{
+			plugin.StalkerAlert.PlaySound(soundId);
+		}
+
+		ImGui.Spacing();
+
 		ImGui.BeginDisabled(!plugin.StalkerAlert.IsEnabled);
 		if (ImGui.Button("Test alert"))
 		{
