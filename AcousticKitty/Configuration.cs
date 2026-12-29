@@ -26,7 +26,7 @@ public sealed class Configuration : IPluginConfiguration
 	public bool AlertNotification { get; set; } = true;
 	public bool AlertMarker { get; set; } = true;
 	public bool AlertSound { get; set; } = false;
-	public int AlertSoundId { get; set; } = 8;
+	public int AlertSoundId { get; set; } = 4;
 
 	public string? ReportAppliedFor { get; set; }
 
