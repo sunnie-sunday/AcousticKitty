@@ -97,6 +97,14 @@ internal sealed class SettingsTab(Plugin plugin)
 		}
 
 		ImGui.SameLine();
+		var marker = configuration.AlertMarker;
+		if (ImGui.Checkbox("Marker", ref marker))
+		{
+			configuration.AlertMarker = marker;
+			configuration.Save();
+		}
+
+		ImGui.SameLine();
 		var sound = configuration.AlertSound;
 		if (ImGui.Checkbox("Sound", ref sound))
 		{
@@ -106,8 +114,7 @@ internal sealed class SettingsTab(Plugin plugin)
 
 		var soundId = Math.Clamp(
 			configuration.AlertSoundId, StalkerAlert.MinSoundId, StalkerAlert.MaxSoundId);
-		ImGui.TextUnformatted("Sound effect");
-		ImGui.SameLine();
+		ImGui.BeginDisabled(!configuration.AlertSound);
 		ImGui.SetNextItemWidth(100f);
 		if (ImGui.BeginCombo("##AlertSoundId", $"Sound {soundId}"))
 		{
@@ -129,21 +136,18 @@ internal sealed class SettingsTab(Plugin plugin)
 			ImGui.EndCombo();
 		}
 
+		ImGui.EndDisabled();
+
 		ImGui.SameLine();
-		if (ImGui.Button("Test sound"))
-		{
-			plugin.StalkerAlert.PlaySound(soundId);
-		}
-
-		ImGui.Spacing();
-
 		ImGui.BeginDisabled(!plugin.StalkerAlert.IsEnabled);
-		if (ImGui.Button("Test alert"))
+		if (ImGui.Button("Test"))
 		{
 			plugin.StalkerAlert.Show("Test Character", "World");
 		}
 
 		ImGui.EndDisabled();
+
+		ImGui.Spacing();
 
 		ImGui.BeginDisabled();
 		ImGui.TextWrapped(

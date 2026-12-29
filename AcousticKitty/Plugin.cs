@@ -31,6 +31,7 @@ public sealed class Plugin : IDalamudPlugin
 	[PluginService] internal static IObjectTable ObjectTable { get; private set; } = null!;
 	[PluginService] internal static IFramework Framework { get; private set; } = null!;
 	[PluginService] internal static ITextureProvider TextureProvider { get; private set; } = null!;
+	[PluginService] internal static IGameGui GameGui { get; private set; } = null!;
 	[PluginService] internal static IDataManager DataManager { get; private set; } = null!;
 	[PluginService] internal static IChatGui ChatGui { get; private set; } = null!;
 	[PluginService]
@@ -63,6 +64,7 @@ public sealed class Plugin : IDalamudPlugin
 	private readonly ReportImport reportImport;
 	private readonly CharacterDirectory characterDirectory;
 	private readonly AvatarWorldHistoryService avatarWorldHistoryService;
+	private readonly StalkerMarker stalkerMarker;
 	private readonly MainWindow mainWindow;
 
 	#endregion
@@ -88,6 +90,9 @@ public sealed class Plugin : IDalamudPlugin
 			this.StalkerAlert = new StalkerAlert(
 				this.EchoList, this.Configuration, ChatGui, NotificationManager, DataManager,
 				PlayerState, Log);
+			this.stalkerMarker = new StalkerMarker(
+				this.Configuration, this.EchoList, ObjectTable, GameGui, TextureProvider,
+				Condition, ClientState, DataManager);
 			this.reportImport = new ReportImport(
 				this.EchoList, this.characterDirectory, this.lodestoneCache, DataManager, Log);
 			this.reportImport.ApplyOnce(this.Configuration);
@@ -149,6 +154,7 @@ public sealed class Plugin : IDalamudPlugin
 			});
 
 			PluginInterface.UiBuilder.Draw += this.WindowSystem.Draw;
+			PluginInterface.UiBuilder.Draw += this.stalkerMarker.Draw;
 			PluginInterface.UiBuilder.OpenConfigUi += this.ToggleConfigUi;
 			PluginInterface.UiBuilder.OpenMainUi += this.ToggleMainUi;
 
@@ -167,6 +173,7 @@ public sealed class Plugin : IDalamudPlugin
 	public void Dispose()
 	{
 		PluginInterface.UiBuilder.Draw -= this.WindowSystem.Draw;
+		PluginInterface.UiBuilder.Draw -= this.stalkerMarker.Draw;
 		PluginInterface.UiBuilder.OpenConfigUi -= this.ToggleConfigUi;
 		PluginInterface.UiBuilder.OpenMainUi -= this.ToggleMainUi;
 

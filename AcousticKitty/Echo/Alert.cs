@@ -5,11 +5,16 @@
 
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 using AcousticKitty.Common;
+using Dalamud.Bindings.ImGui;
+using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.ClientState.Objects.SubKinds;
 using Dalamud.Interface.ImGuiNotification;
+using Dalamud.Interface.Textures;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.UI;
+using NativeCharacter = FFXIVClientStructs.FFXIV.Client.Game.Character.Character;
 
 namespace AcousticKitty.Echo;
 
@@ -97,4 +102,74 @@ public sealed class StalkerAlert(
 	}
 
 	public void Reset() => this.alerted.Clear();
+}
+
+public sealed class StalkerMarker(
+	Configuration configuration,
+	EchoList echoList,
+	IObjectTable objectTable,
+	IGameGui gameGui,
+	ITextureProvider textureProvider,
+	ICondition condition,
+	IClientState clientState,
+	IDataManager dataManager)
+{
+	private const uint MarkerIconId = 240201;
+	private const float MarkerSize = 40f;
+	private const float NamePlateClearanceY = 60f;
+
+	public unsafe void Draw()
+	{
+		if (!configuration.AlertMarker ||
+			condition[ConditionFlag.BetweenAreas] ||
+			condition[ConditionFlag.BetweenAreas51] ||
+			condition[ConditionFlag.DutyRecorderPlayback] ||
+			condition[ConditionFlag.InDeepDungeon] ||
+			GameDataResolver.IsDutyTerritory(dataManager, clientState.TerritoryType))
+		{
+			return;
+		}
+
+		var localPlayer = objectTable.LocalPlayer;
+		if (localPlayer == null)
+		{
+			return;
+		}
+
+		var icon = textureProvider.GetFromGameIcon(new GameIconLookup(MarkerIconId)).GetWrapOrDefault();
+		if (icon == null)
+		{
+			return;
+		}
+
+		var drawList = ImGui.GetBackgroundDrawList();
+		foreach (var gameObject in objectTable.PlayerObjects)
+		{
+			if (gameObject is not IPlayerCharacter character ||
+				character.EntityId == localPlayer.EntityId)
+			{
+				continue;
+			}
+
+			var native = (NativeCharacter*)character.Address;
+			var contentId = native->ContentId;
+			if (contentId == 0 || !echoList.IsPinned(contentId, null))
+			{
+				continue;
+			}
+
+			var worldPos =
+				character.Position + new Vector3(0f, character.HitboxRadius + 1.0f, 0f);
+			if (!gameGui.WorldToScreen(worldPos, out var screenPos))
+			{
+				continue;
+			}
+
+			var topLeft = new Vector2(
+				screenPos.X - MarkerSize / 2f,
+				screenPos.Y - NamePlateClearanceY - MarkerSize);
+			drawList.AddImage(
+				icon.Handle, topLeft, topLeft + new Vector2(MarkerSize, MarkerSize));
+		}
+	}
 }
