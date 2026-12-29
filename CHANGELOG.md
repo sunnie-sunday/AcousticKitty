@@ -2,6 +2,12 @@
 
 Summary of updates in Acoustic Kitty.
 
+## Release v0.4.1 (2026-12-29)
+
+- Adds a sound option to nearby stalker alerts.
+- Adds a visual marker to nearby stalkers when not in combat.
+- Fixes duplicate notifications on logout.
+
 ## Release v0.4.0 (2026-12-23)
 
 - Adds the CHANGELOG to Dalamud's installer.
